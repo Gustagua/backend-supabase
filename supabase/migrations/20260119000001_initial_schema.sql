@@ -247,8 +247,6 @@ CREATE TABLE stock.items (
   codigo TEXT,  -- SKU o código interno
   concentracion NUMERIC,  -- Para químicos (ej: cloro al 15%)
   tipo TEXT NOT NULL DEFAULT 'producto',  -- 'producto', 'material', 'equipamiento'
-  vendible BOOLEAN NOT NULL DEFAULT true,
-  stockeable BOOLEAN NOT NULL DEFAULT true,
   activo BOOLEAN NOT NULL DEFAULT true,
   metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
