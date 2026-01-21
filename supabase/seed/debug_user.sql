@@ -1,39 +1,52 @@
--- Crear usuario de prueba: debug@debug.com / debug
--- =================================================
+-- ============================================
+-- Seed: Usuario de prueba para desarrollo
+-- ============================================
+-- Email: debug@debug.com
+-- Password: debug
+--
+-- IMPORTANTE: Este script SQL NO crea usuarios en auth.
+-- Usar el script PowerShell/bash que invoca la API admin:
+--
+--   scripts/create-debug-user.ps1   (Windows)
+--   scripts/create-debug-user.sh    (Linux/Mac)
+--
+-- Este SQL solo crea el perfil y roles DESPUÉS de crear el usuario via API.
+-- ============================================
 
--- Crear usuario en auth.users
-INSERT INTO auth.users (
-  id,
-  instance_id,
-  email,
-  encrypted_password,
-  email_confirmed_at,
-  created_at,
-  updated_at,
-  raw_app_meta_data,
-  raw_user_meta_data,
-  aud,
-  role
-) VALUES (
-  'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
-  '00000000-0000-0000-0000-000000000000',
-  'debug@debug.com',
-  crypt('debug', gen_salt('bf')),
-  NOW(),
-  NOW(),
-  NOW(),
-  '{"provider": "email", "providers": ["email"]}',
-  '{"name": "Nombre Apellido"}',
-  'authenticated',
-  'authenticated'
-) ON CONFLICT (id) DO NOTHING;
+-- Variable para el UUID (se obtiene de la respuesta de la API)
+-- Por defecto usamos un placeholder que debe ser reemplazado
+DO $$
+DECLARE
+  debug_user_id UUID;
+BEGIN
+  -- Buscar el usuario creado por la API
+  SELECT id INTO debug_user_id 
+  FROM auth.users 
+  WHERE email = 'debug@debug.com'
+  LIMIT 1;
 
--- Crear perfil en worker.profiles
-INSERT INTO worker.profiles (id, nombre, apellido, email, activo)
-VALUES (
-  'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
-  'Nombre',
-  'Apellido',
-  'debug@debug.com',
-  true
-) ON CONFLICT (id) DO NOTHING;
+  IF debug_user_id IS NULL THEN
+    RAISE NOTICE 'Usuario debug@debug.com no encontrado en auth.users.';
+    RAISE NOTICE 'Crear primero con: scripts/create-debug-user.ps1';
+    RETURN;
+  END IF;
+
+  RAISE NOTICE 'Usuario encontrado: %', debug_user_id;
+
+  -- Crear perfil en worker.profiles
+  INSERT INTO worker.profiles (id, nombre, apellido, email, activo)
+  VALUES (debug_user_id, 'Debug', 'User', 'debug@debug.com', true)
+  ON CONFLICT (id) DO UPDATE SET
+    nombre = EXCLUDED.nombre,
+    apellido = EXCLUDED.apellido,
+    activo = true;
+
+  -- Asignar rol de piletero
+  INSERT INTO worker.user_roles (user_id, role_id)
+  SELECT debug_user_id, id
+  FROM worker.roles 
+  WHERE codigo = 'piletero'
+  ON CONFLICT DO NOTHING;
+
+  RAISE NOTICE 'Perfil y rol de piletero asignados correctamente.';
+END $$;
