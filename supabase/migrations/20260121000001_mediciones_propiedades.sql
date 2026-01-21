@@ -168,11 +168,10 @@ ON CONFLICT DO NOTHING;
 -- ASIGNAR PROPIEDAD "pileta" A TODAS LAS PISCINAS EXISTENTES
 -- ===========================================
 -- Toda piscina debe tener la propiedad base "pileta"
-INSERT INTO pileteria.propiedades_piscina (propiedad_id, piscina_id, created_at)
+INSERT INTO pileteria.propiedades_piscina (propiedad_id, piscina_id)
 SELECT 
   (SELECT id FROM pileteria.propiedades WHERE codigo = 'pileta'),
-  p.id,
-  NOW()
+  p.id
 FROM pileteria.piscinas p
 WHERE NOT EXISTS (
   SELECT 1 FROM pileteria.propiedades_piscina pp

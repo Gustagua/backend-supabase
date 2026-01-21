@@ -10,6 +10,9 @@
 -- - Propiedades para testear mediciones
 -- ============================================
 
+-- Habilitar unaccent para comparaciones robustas (evita problemas de encoding)
+CREATE EXTENSION IF NOT EXISTS unaccent;
+
 -- ===========================================
 -- TAREAS ADICIONALES
 -- ===========================================
@@ -45,8 +48,8 @@ DECLARE
   v_unidad_l INT;
   v_unidad_u INT;
 BEGIN
-  SELECT id INTO v_cat_quimicos FROM stock.categorias WHERE nombre = 'Químicos' LIMIT 1;
-  SELECT id INTO v_cat_equip FROM stock.categorias WHERE nombre = 'Equipamiento' LIMIT 1;
+  SELECT id INTO v_cat_quimicos FROM stock.categorias WHERE unaccent(nombre) = unaccent('Quimicos') LIMIT 1;
+  SELECT id INTO v_cat_equip FROM stock.categorias WHERE unaccent(nombre) = unaccent('Equipamiento') LIMIT 1;
   SELECT id INTO v_marca_nataclor FROM stock.marcas WHERE nombre = 'Nataclor' LIMIT 1;
   SELECT id INTO v_marca_hidroquim FROM stock.marcas WHERE nombre = 'Hidroquim' LIMIT 1;
   SELECT id INTO v_marca_aquapool FROM stock.marcas WHERE nombre = 'AquaPool' LIMIT 1;
