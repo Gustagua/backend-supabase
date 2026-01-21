@@ -1,0 +1,402 @@
+-- ============================================
+-- Seed: Datos de prueba para testing de mediciones
+-- Fecha: 2026-01-21
+-- ============================================
+-- Este seed crea:
+-- - 2 cuentas (hoteles) de prueba
+-- - 7 piscinas con diferentes configuraciones
+-- - Productos y marcas adicionales
+-- - Tareas de limpieza con asignaciones variadas
+-- - Propiedades para testear mediciones
+-- ============================================
+
+-- ===========================================
+-- TAREAS ADICIONALES
+-- ===========================================
+INSERT INTO pileteria.tareas (nombre, descripcion, orden, requiere_foto, activo) VALUES
+  ('Limpiar guarda', 'Limpiar línea de guarda con cepillo y producto', 10, false, true),
+  ('Limpiar canaleta', 'Limpiar canaleta de desborde', 11, false, true),
+  ('Recirculado de filtros', 'Verificar y ajustar sistema de recirculación', 12, true, true),
+  ('Control nivel de agua', 'Verificar nivel de agua y rellenar si necesario', 13, false, true),
+  ('Aspirado manual', 'Aspirar zonas problemáticas manualmente', 14, true, true)
+ON CONFLICT DO NOTHING;
+
+-- ===========================================
+-- MARCAS ADICIONALES
+-- ===========================================
+INSERT INTO stock.marcas (nombre, descripcion, activo) VALUES
+  ('Nataclor', 'Marca argentina de productos para piscinas', true),
+  ('Hidroquim', 'Productos químicos para tratamiento de agua', true),
+  ('AquaPool', 'Línea premium de tratamiento de agua', true)
+ON CONFLICT DO NOTHING;
+
+-- ===========================================
+-- PRODUCTOS ADICIONALES
+-- ===========================================
+-- Obtener IDs de categorías y marcas
+DO $$
+DECLARE
+  v_cat_quimicos INT;
+  v_cat_equip INT;
+  v_marca_nataclor INT;
+  v_marca_hidroquim INT;
+  v_marca_aquapool INT;
+  v_unidad_kg INT;
+  v_unidad_l INT;
+  v_unidad_u INT;
+BEGIN
+  SELECT id INTO v_cat_quimicos FROM stock.categorias WHERE nombre = 'Químicos' LIMIT 1;
+  SELECT id INTO v_cat_equip FROM stock.categorias WHERE nombre = 'Equipamiento' LIMIT 1;
+  SELECT id INTO v_marca_nataclor FROM stock.marcas WHERE nombre = 'Nataclor' LIMIT 1;
+  SELECT id INTO v_marca_hidroquim FROM stock.marcas WHERE nombre = 'Hidroquim' LIMIT 1;
+  SELECT id INTO v_marca_aquapool FROM stock.marcas WHERE nombre = 'AquaPool' LIMIT 1;
+  SELECT id INTO v_unidad_kg FROM stock.unidades_medida WHERE abreviatura = 'kg' LIMIT 1;
+  SELECT id INTO v_unidad_l FROM stock.unidades_medida WHERE abreviatura = 'L' LIMIT 1;
+  SELECT id INTO v_unidad_u FROM stock.unidades_medida WHERE abreviatura = 'u' LIMIT 1;
+
+  -- Productos químicos adicionales
+  INSERT INTO stock.items (categoria_id, marca_id, unidad_medida_id, nombre, descripcion, concentracion, activo)
+  VALUES
+    (v_cat_quimicos, v_marca_nataclor, v_unidad_kg, 'Cloro Shock', 'Cloro de acción rápida para tratamiento shock', 65, true),
+    (v_cat_quimicos, v_marca_hidroquim, v_unidad_l, 'Alguicida Premium', 'Antialgas de alta concentración', NULL, true),
+    (v_cat_quimicos, v_marca_aquapool, v_unidad_kg, 'Estabilizador', 'Ácido cianúrico para estabilizar cloro', NULL, true),
+    (v_cat_quimicos, v_marca_nataclor, v_unidad_l, 'Clarificador', 'Clarificador de agua líquido', NULL, true),
+    (v_cat_quimicos, v_marca_hidroquim, v_unidad_kg, 'Desincrustante', 'Limpiador de depósitos calcáreos', NULL, true),
+    (v_cat_equip, v_marca_aquapool, v_unidad_u, 'Kit análisis agua', 'Kit de testeo pH y cloro', NULL, true)
+  ON CONFLICT DO NOTHING;
+END $$;
+
+-- ===========================================
+-- CUENTAS (HOTELES) DE PRUEBA
+-- ===========================================
+INSERT INTO clients.cuentas (id, tipo, nombre, razon_social, direccion, telefono, email, servicios_contratados, activo) VALUES
+  ('11111111-1111-1111-1111-111111111111', 'empresa', 'Hotel Paradise Resort', 'Paradise Resort S.A.', 'Av. Costanera 1234, Mar del Plata', '+54 223 456-7890', 'admin@paradiseresort.com', ARRAY['pileteria', 'stock'], true),
+  ('22222222-2222-2222-2222-222222222222', 'empresa', 'Club Deportivo Norte', 'Club Deportivo Norte Asoc. Civil', 'Calle 45 #890, Pilar', '+54 230 432-1098', 'piscinas@clubnorte.com', ARRAY['pileteria'], true)
+ON CONFLICT (id) DO UPDATE SET
+  nombre = EXCLUDED.nombre,
+  activo = true;
+
+-- ===========================================
+-- PISCINAS DE HOTEL PARADISE (4 piscinas)
+-- ===========================================
+-- Obtener IDs de propiedades
+DO $$
+DECLARE
+  v_cuenta_paradise UUID := '11111111-1111-1111-1111-111111111111';
+  v_cuenta_club UUID := '22222222-2222-2222-2222-222222222222';
+  v_prop_pileta INT;
+  v_prop_salina INT;
+  v_prop_climatizada INT;
+  v_prop_exterior INT;
+  v_prop_cubierta INT;
+  v_piscina_id INT;
+  v_tarea_barrefondo INT;
+  v_tarea_skimmers INT;
+  v_tarea_bomba INT;
+  v_tarea_filtro INT;
+  v_tarea_cepillado INT;
+  v_tarea_clorador INT;
+  v_tarea_rebosadero INT;
+  v_tarea_guarda INT;
+  v_tarea_canaleta INT;
+  v_tarea_recirculado INT;
+  v_tarea_nivel INT;
+  v_tarea_aspirado INT;
+BEGIN
+  -- Obtener IDs de propiedades
+  SELECT id INTO v_prop_pileta FROM pileteria.propiedades WHERE codigo = 'pileta' LIMIT 1;
+  SELECT id INTO v_prop_salina FROM pileteria.propiedades WHERE codigo = 'cloracion_salina' LIMIT 1;
+  SELECT id INTO v_prop_climatizada FROM pileteria.propiedades WHERE codigo = 'climatizada' LIMIT 1;
+  SELECT id INTO v_prop_exterior FROM pileteria.propiedades WHERE codigo = 'exterior' LIMIT 1;
+  SELECT id INTO v_prop_cubierta FROM pileteria.propiedades WHERE codigo = 'cubierta' LIMIT 1;
+  
+  -- Si no existe propiedad exterior o cubierta, crearlas
+  IF v_prop_exterior IS NULL THEN
+    INSERT INTO pileteria.propiedades (codigo, nombre, descripcion, icono, activo)
+    VALUES ('exterior', 'Exterior', 'Piscina al aire libre', 'wb_sunny', true)
+    RETURNING id INTO v_prop_exterior;
+  END IF;
+  
+  IF v_prop_cubierta IS NULL THEN
+    INSERT INTO pileteria.propiedades (codigo, nombre, descripcion, icono, activo)
+    VALUES ('cubierta', 'Cubierta', 'Piscina techada/interior', 'roofing', true)
+    RETURNING id INTO v_prop_cubierta;
+  END IF;
+
+  -- Obtener IDs de tareas
+  SELECT id INTO v_tarea_barrefondo FROM pileteria.tareas WHERE nombre ILIKE '%barrefondo%' LIMIT 1;
+  SELECT id INTO v_tarea_skimmers FROM pileteria.tareas WHERE nombre ILIKE '%skimmer%' LIMIT 1;
+  SELECT id INTO v_tarea_bomba FROM pileteria.tareas WHERE nombre ILIKE '%bomba%' LIMIT 1;
+  SELECT id INTO v_tarea_filtro FROM pileteria.tareas WHERE nombre ILIKE '%filtro%' AND nombre NOT ILIKE '%recirculado%' LIMIT 1;
+  SELECT id INTO v_tarea_cepillado FROM pileteria.tareas WHERE nombre ILIKE '%cepillado%' OR nombre ILIKE '%paredes%' LIMIT 1;
+  SELECT id INTO v_tarea_clorador FROM pileteria.tareas WHERE nombre ILIKE '%clorador%' LIMIT 1;
+  SELECT id INTO v_tarea_rebosadero FROM pileteria.tareas WHERE nombre ILIKE '%rebosadero%' LIMIT 1;
+  SELECT id INTO v_tarea_guarda FROM pileteria.tareas WHERE nombre ILIKE '%guarda%' LIMIT 1;
+  SELECT id INTO v_tarea_canaleta FROM pileteria.tareas WHERE nombre ILIKE '%canaleta%' LIMIT 1;
+  SELECT id INTO v_tarea_recirculado FROM pileteria.tareas WHERE nombre ILIKE '%recirculado%' LIMIT 1;
+  SELECT id INTO v_tarea_nivel FROM pileteria.tareas WHERE nombre ILIKE '%nivel%' LIMIT 1;
+  SELECT id INTO v_tarea_aspirado FROM pileteria.tareas WHERE nombre ILIKE '%aspirado%' LIMIT 1;
+
+  -- =============================================
+  -- HOTEL PARADISE: 4 PISCINAS
+  -- =============================================
+
+  -- PISCINA 1: Principal exterior con cloración salina + pileta
+  -- Tendrá mediciones: pH, cloro, estado_piscina (de pileta) + sal_ppm, produccion_cloro (de salina)
+  INSERT INTO pileteria.piscinas (cuenta_id, nombre, litros, superficie_m2, descripcion, ubicacion, activo)
+  VALUES (v_cuenta_paradise, 'Piscina Principal', 200000, 150, 'Piscina principal con clorador salino', 'Área recreativa central', true)
+  RETURNING id INTO v_piscina_id;
+  
+  INSERT INTO pileteria.propiedades_piscina (propiedad_id, piscina_id)
+  VALUES 
+    (v_prop_pileta, v_piscina_id),
+    (v_prop_salina, v_piscina_id),
+    (v_prop_exterior, v_piscina_id)
+  ON CONFLICT DO NOTHING;
+  
+  -- Tareas para piscina principal
+  INSERT INTO pileteria.tareas_piscina (tarea_id, piscina_id, obligatorio)
+  SELECT t.id, v_piscina_id, 
+    CASE WHEN t.nombre IN ('Barrefondo', 'Limpieza de skimmers') THEN true ELSE false END
+  FROM pileteria.tareas t 
+  WHERE t.nombre IN ('Barrefondo', 'Limpieza de skimmers', 'Revisión de bomba', 'Limpieza de filtro', 'Cepillado de paredes', 'Revisión de clorador', 'Limpiar guarda', 'Control nivel de agua')
+  ON CONFLICT DO NOTHING;
+
+  -- PISCINA 2: Climatizada interior solo con "pileta"
+  -- Tendrá mediciones: pH, cloro, estado_piscina (de pileta) + temperatura (de climatizada)
+  INSERT INTO pileteria.piscinas (cuenta_id, nombre, litros, superficie_m2, descripcion, ubicacion, activo)
+  VALUES (v_cuenta_paradise, 'Piscina Climatizada Spa', 50000, 40, 'Piscina interior climatizada', 'Zona Spa - Nivel -1', true)
+  RETURNING id INTO v_piscina_id;
+  
+  INSERT INTO pileteria.propiedades_piscina (propiedad_id, piscina_id)
+  VALUES 
+    (v_prop_pileta, v_piscina_id),
+    (v_prop_climatizada, v_piscina_id),
+    (v_prop_cubierta, v_piscina_id)
+  ON CONFLICT DO NOTHING;
+  
+  -- Tareas para piscina climatizada
+  INSERT INTO pileteria.tareas_piscina (tarea_id, piscina_id, obligatorio)
+  SELECT t.id, v_piscina_id, false
+  FROM pileteria.tareas t 
+  WHERE t.nombre IN ('Barrefondo', 'Limpieza de skimmers', 'Revisión de bomba', 'Cepillado de paredes', 'Recirculado de filtros')
+  ON CONFLICT DO NOTHING;
+
+  -- PISCINA 3: Infantil con solo propiedad "pileta"
+  -- Tendrá mediciones: pH, cloro, estado_piscina (solo base)
+  INSERT INTO pileteria.piscinas (cuenta_id, nombre, litros, superficie_m2, descripcion, ubicacion, activo)
+  VALUES (v_cuenta_paradise, 'Pileta Infantil', 15000, 20, 'Piscina para niños, poca profundidad', 'Junto a piscina principal', true)
+  RETURNING id INTO v_piscina_id;
+  
+  INSERT INTO pileteria.propiedades_piscina (propiedad_id, piscina_id)
+  VALUES 
+    (v_prop_pileta, v_piscina_id),
+    (v_prop_exterior, v_piscina_id)
+  ON CONFLICT DO NOTHING;
+  
+  -- Tareas para piscina infantil (pocas)
+  INSERT INTO pileteria.tareas_piscina (tarea_id, piscina_id, obligatorio)
+  SELECT t.id, v_piscina_id, true
+  FROM pileteria.tareas t 
+  WHERE t.nombre IN ('Barrefondo', 'Limpieza de skimmers', 'Control nivel de agua')
+  ON CONFLICT DO NOTHING;
+
+  -- PISCINA 4: Pileta SIN propiedad "pileta" (para testing - no debería tener mediciones base)
+  -- Esta es una pileta de ornato/decorativa sin tratamiento químico
+  INSERT INTO pileteria.piscinas (cuenta_id, nombre, litros, superficie_m2, descripcion, ubicacion, activo)
+  VALUES (v_cuenta_paradise, 'Espejo de agua lobby', 5000, 10, 'Espejo de agua decorativo - sin tratamiento', 'Lobby principal', true)
+  RETURNING id INTO v_piscina_id;
+  
+  -- Solo propiedad exterior, NO tiene "pileta" - no debería mostrar mediciones de pH/cloro
+  INSERT INTO pileteria.propiedades_piscina (propiedad_id, piscina_id)
+  VALUES (v_prop_exterior, v_piscina_id)
+  ON CONFLICT DO NOTHING;
+  
+  -- Solo limpieza visual
+  INSERT INTO pileteria.tareas_piscina (tarea_id, piscina_id, obligatorio)
+  SELECT t.id, v_piscina_id, false
+  FROM pileteria.tareas t 
+  WHERE t.nombre IN ('Control nivel de agua', 'Aspirado manual')
+  ON CONFLICT DO NOTHING;
+
+  -- =============================================
+  -- CLUB DEPORTIVO: 3 PISCINAS
+  -- =============================================
+
+  -- PISCINA 5: Semi-olímpica exterior con "pileta" y cloración
+  INSERT INTO pileteria.piscinas (cuenta_id, nombre, litros, superficie_m2, descripcion, ubicacion, activo)
+  VALUES (v_cuenta_club, 'Piscina Semi-olímpica', 625000, 312, 'Piscina 25x12.5m para natación', 'Complejo deportivo - Sector norte', true)
+  RETURNING id INTO v_piscina_id;
+  
+  INSERT INTO pileteria.propiedades_piscina (propiedad_id, piscina_id)
+  VALUES 
+    (v_prop_pileta, v_piscina_id),
+    (v_prop_exterior, v_piscina_id)
+  ON CONFLICT DO NOTHING;
+  
+  -- Muchas tareas para piscina grande
+  INSERT INTO pileteria.tareas_piscina (tarea_id, piscina_id, obligatorio)
+  SELECT t.id, v_piscina_id, 
+    CASE WHEN t.nombre IN ('Barrefondo', 'Limpieza de skimmers', 'Revisión de bomba') THEN true ELSE false END
+  FROM pileteria.tareas t 
+  WHERE t.nombre IN ('Barrefondo', 'Limpieza de skimmers', 'Revisión de bomba', 'Limpieza de filtro', 'Cepillado de paredes', 'Limpieza de rebosadero', 'Limpiar guarda', 'Limpiar canaleta', 'Recirculado de filtros', 'Control nivel de agua')
+  ON CONFLICT DO NOTHING;
+
+  -- PISCINA 6: Recreativa clorada con "pileta"
+  INSERT INTO pileteria.piscinas (cuenta_id, nombre, litros, superficie_m2, descripcion, ubicacion, activo)
+  VALUES (v_cuenta_club, 'Pileta Recreativa', 80000, 60, 'Piscina recreativa para socios', 'Complejo deportivo - Sector sur', true)
+  RETURNING id INTO v_piscina_id;
+  
+  INSERT INTO pileteria.propiedades_piscina (propiedad_id, piscina_id)
+  VALUES 
+    (v_prop_pileta, v_piscina_id),
+    (v_prop_exterior, v_piscina_id)
+  ON CONFLICT DO NOTHING;
+  
+  INSERT INTO pileteria.tareas_piscina (tarea_id, piscina_id, obligatorio)
+  SELECT t.id, v_piscina_id, false
+  FROM pileteria.tareas t 
+  WHERE t.nombre IN ('Barrefondo', 'Limpieza de skimmers', 'Cepillado de paredes', 'Limpiar guarda', 'Aspirado manual')
+  ON CONFLICT DO NOTHING;
+
+  -- PISCINA 7: Natatorio cubierto climatizado con pileta y climatizada
+  INSERT INTO pileteria.piscinas (cuenta_id, nombre, litros, superficie_m2, descripcion, ubicacion, activo)
+  VALUES (v_cuenta_club, 'Natatorio Cubierto', 375000, 250, 'Piscina de 25m cubierta y climatizada', 'Edificio natatorio', true)
+  RETURNING id INTO v_piscina_id;
+  
+  INSERT INTO pileteria.propiedades_piscina (propiedad_id, piscina_id)
+  VALUES 
+    (v_prop_pileta, v_piscina_id),
+    (v_prop_climatizada, v_piscina_id),
+    (v_prop_cubierta, v_piscina_id)
+  ON CONFLICT DO NOTHING;
+  
+  INSERT INTO pileteria.tareas_piscina (tarea_id, piscina_id, obligatorio)
+  SELECT t.id, v_piscina_id, 
+    CASE WHEN t.nombre IN ('Revisión de bomba', 'Recirculado de filtros') THEN true ELSE false END
+  FROM pileteria.tareas t 
+  WHERE t.nombre IN ('Barrefondo', 'Limpieza de skimmers', 'Revisión de bomba', 'Limpieza de filtro', 'Cepillado de paredes', 'Limpiar canaleta', 'Recirculado de filtros')
+  ON CONFLICT DO NOTHING;
+
+  RAISE NOTICE 'Seed de piscinas y configuraciones creado exitosamente';
+END $$;
+
+-- ===========================================
+-- ASIGNAR USUARIO DEBUG A AMBAS CUENTAS
+-- ===========================================
+DO $$
+DECLARE
+  v_debug_user_id UUID;
+BEGIN
+  -- Buscar el usuario debug
+  SELECT id INTO v_debug_user_id 
+  FROM auth.users 
+  WHERE email = 'debug@debug.com'
+  LIMIT 1;
+
+  IF v_debug_user_id IS NOT NULL THEN
+    -- Asignar a Hotel Paradise
+    INSERT INTO worker.user_cuentas (user_id, cuenta_id, es_principal)
+    VALUES (v_debug_user_id, '11111111-1111-1111-1111-111111111111', true)
+    ON CONFLICT DO NOTHING;
+    
+    -- Asignar a Club Deportivo
+    INSERT INTO worker.user_cuentas (user_id, cuenta_id, es_principal)
+    VALUES (v_debug_user_id, '22222222-2222-2222-2222-222222222222', false)
+    ON CONFLICT DO NOTHING;
+    
+    RAISE NOTICE 'Usuario debug asignado a ambas cuentas de prueba';
+  ELSE
+    RAISE NOTICE 'Usuario debug no encontrado. Ejecutar debug_user.sql primero.';
+  END IF;
+END $$;
+
+-- ===========================================
+-- CONFIGURACIÓN DE FRECUENCIA DE TAREAS
+-- ===========================================
+DO $$
+DECLARE
+  v_tarea_barrefondo INT;
+  v_tarea_skimmers INT;
+  v_tarea_bomba INT;
+  v_tarea_filtro INT;
+  v_piscina_id INT;
+BEGIN
+  SELECT id INTO v_tarea_barrefondo FROM pileteria.tareas WHERE nombre ILIKE '%barrefondo%' LIMIT 1;
+  SELECT id INTO v_tarea_skimmers FROM pileteria.tareas WHERE nombre ILIKE '%skimmer%' LIMIT 1;
+  SELECT id INTO v_tarea_bomba FROM pileteria.tareas WHERE nombre ILIKE '%bomba%' LIMIT 1;
+  SELECT id INTO v_tarea_filtro FROM pileteria.tareas WHERE nombre ILIKE '%filtro%' AND nombre NOT ILIKE '%recirculado%' LIMIT 1;
+
+  -- Configurar frecuencias para piscina principal del Hotel Paradise
+  SELECT p.id INTO v_piscina_id 
+  FROM pileteria.piscinas p 
+  JOIN clients.cuentas c ON p.cuenta_id = c.id
+  WHERE c.nombre ILIKE '%Paradise%' AND p.nombre ILIKE '%Principal%'
+  LIMIT 1;
+
+  IF v_piscina_id IS NOT NULL THEN
+    -- Barrefondo diario
+    INSERT INTO pileteria.task_config (tarea_id, piscina_id, tipo_frecuencia, dias_semana, intervalo, prioridad, activo)
+    VALUES (v_tarea_barrefondo, v_piscina_id, 'diaria', NULL, 1, 1, true)
+    ON CONFLICT DO NOTHING;
+    
+    -- Skimmers diario
+    INSERT INTO pileteria.task_config (tarea_id, piscina_id, tipo_frecuencia, dias_semana, intervalo, prioridad, activo)
+    VALUES (v_tarea_skimmers, v_piscina_id, 'diaria', NULL, 1, 1, true)
+    ON CONFLICT DO NOTHING;
+    
+    -- Bomba semanal (lunes y jueves)
+    INSERT INTO pileteria.task_config (tarea_id, piscina_id, tipo_frecuencia, dias_semana, intervalo, prioridad, activo)
+    VALUES (v_tarea_bomba, v_piscina_id, 'semanal', ARRAY[1, 4], 1, 2, true)
+    ON CONFLICT DO NOTHING;
+    
+    -- Filtro bisemanal
+    INSERT INTO pileteria.task_config (tarea_id, piscina_id, tipo_frecuencia, dias_semana, intervalo, prioridad, activo)
+    VALUES (v_tarea_filtro, v_piscina_id, 'bisemanal', NULL, 1, 3, true)
+    ON CONFLICT DO NOTHING;
+  END IF;
+END $$;
+
+-- ===========================================
+-- ACTUALIZAR VERSIONES DE CATÁLOGOS
+-- ===========================================
+UPDATE pileteria.catalog_versions SET version = version + 1 WHERE catalog IN ('piscinas', 'propiedades', 'tareas', 'task_config');
+
+-- ===========================================
+-- VERIFICACIÓN FINAL
+-- ===========================================
+DO $$
+DECLARE
+  v_count_cuentas INT;
+  v_count_piscinas INT;
+  v_count_tareas INT;
+  v_count_productos INT;
+  v_count_medicion_tipos INT;
+BEGIN
+  SELECT COUNT(*) INTO v_count_cuentas FROM clients.cuentas WHERE id IN ('11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222');
+  SELECT COUNT(*) INTO v_count_piscinas FROM pileteria.piscinas WHERE cuenta_id IN ('11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222');
+  SELECT COUNT(*) INTO v_count_tareas FROM pileteria.tareas;
+  SELECT COUNT(*) INTO v_count_productos FROM stock.items WHERE activo = true;
+  SELECT COUNT(*) INTO v_count_medicion_tipos FROM pileteria.medicion_tipos;
+  
+  RAISE NOTICE '';
+  RAISE NOTICE '================================================';
+  RAISE NOTICE 'SEED COMPLETADO - RESUMEN:';
+  RAISE NOTICE '================================================';
+  RAISE NOTICE 'Cuentas de prueba: %', v_count_cuentas;
+  RAISE NOTICE 'Piscinas creadas: %', v_count_piscinas;
+  RAISE NOTICE 'Tareas disponibles: %', v_count_tareas;
+  RAISE NOTICE 'Productos activos: %', v_count_productos;
+  RAISE NOTICE 'Tipos de medición: %', v_count_medicion_tipos;
+  RAISE NOTICE '================================================';
+  RAISE NOTICE '';
+  RAISE NOTICE 'CONFIGURACIÓN DE PISCINAS PARA TEST:';
+  RAISE NOTICE '- Piscina Principal: pileta + salina + exterior (pH, cloro, estado, sal, producción)';
+  RAISE NOTICE '- Piscina Climatizada: pileta + climatizada + cubierta (pH, cloro, estado, temperatura)';
+  RAISE NOTICE '- Pileta Infantil: pileta + exterior (pH, cloro, estado)';
+  RAISE NOTICE '- Espejo de agua: exterior SIN pileta (sin mediciones químicas)';
+  RAISE NOTICE '- Semi-olímpica: pileta + exterior (pH, cloro, estado)';
+  RAISE NOTICE '- Recreativa: pileta + exterior (pH, cloro, estado)';
+  RAISE NOTICE '- Natatorio: pileta + climatizada + cubierta (pH, cloro, estado, temperatura)';
+  RAISE NOTICE '================================================';
+END $$;
