@@ -403,3 +403,31 @@ BEGIN
   RAISE NOTICE '- Natatorio: pileta + climatizada + cubierta (pH, cloro, estado, temperatura)';
   RAISE NOTICE '================================================';
 END $$;
+
+-- ===========================================
+-- ASIGNAR CUENTAS AL USUARIO DEBUG
+-- ===========================================
+DO $$
+DECLARE
+  debug_user_id UUID;
+BEGIN
+  -- Buscar el usuario debug
+  SELECT id INTO debug_user_id 
+  FROM auth.users 
+  WHERE email = 'debug@debug.com'
+  LIMIT 1;
+
+  IF debug_user_id IS NULL THEN
+    RAISE NOTICE 'Usuario debug@debug.com no encontrado. Las cuentas no se asignarán automáticamente.';
+    RETURN;
+  END IF;
+
+  -- Asignar cuentas de prueba al piletero
+  INSERT INTO worker.user_cuentas (user_id, cuenta_id, es_principal)
+  VALUES 
+    (debug_user_id, '11111111-1111-1111-1111-111111111111', true),  -- Hotel Paradise
+    (debug_user_id, '22222222-2222-2222-2222-222222222222', false)  -- Club Norte
+  ON CONFLICT DO NOTHING;
+
+  RAISE NOTICE 'Cuentas de prueba asignadas al usuario debug: Hotel Paradise (principal), Club Norte';
+END $$;

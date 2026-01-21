@@ -11,6 +11,7 @@
 --   scripts/create-debug-user.sh    (Linux/Mac)
 --
 -- Este SQL solo crea el perfil y roles DESPUÉS de crear el usuario via API.
+-- La asignación de cuentas se hace en test_mediciones.sql (después de crearlas).
 -- ============================================
 
 -- Variable para el UUID (se obtiene de la respuesta de la API)
