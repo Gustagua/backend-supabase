@@ -189,41 +189,10 @@ if (-not $SeedOnly) {
 Write-Host ""
 
 # ----------------------------------------------------------------------------
-# PASO 2: Ejecutar seeds
-# ----------------------------------------------------------------------------
-if (-not $NoSeed) {
-    Write-Step "2/4" "Ejecutando seeds..."
-    
-    $seedCount = $SEED_FILES.Count
-    Write-Info "Seeds configurados: $seedCount"
-    
-    foreach ($seedFile in $SEED_FILES) {
-        $seedPath = Join-Path $SeedDir $seedFile
-        
-        if (Test-Path $seedPath) {
-            Write-Info "-> Ejecutando: $seedFile"
-            
-            if (Invoke-SqlFile $seedPath) {
-                Write-Success "  $seedFile ejecutado"
-            } else {
-                Write-Err "  Error en $seedFile"
-                # Continuar con los demas seeds
-            }
-        } else {
-            Write-Host "  [WARN] Archivo no encontrado: $seedFile" -ForegroundColor Yellow
-        }
-    }
-    Write-Success "Seeds completados"
-} else {
-    Write-Step "2/4" "Seeds omitidos (-NoSeed)"
-}
-Write-Host ""
-
-# ----------------------------------------------------------------------------
-# PASO 3: Crear usuario de debug
+# PASO 2: Crear usuario de debug (ANTES de los seeds)
 # ----------------------------------------------------------------------------
 if (-not $NoDebugUser) {
-    Write-Step "3/4" "Creando usuario de debug..."
+    Write-Step "2/4" "Creando usuario de debug..."
     Write-Info "Email: $DEBUG_EMAIL"
     Write-Info "Password: $DEBUG_PASSWORD"
     
@@ -250,13 +219,44 @@ if (-not $NoDebugUser) {
     } catch {
         $statusCode = $_.Exception.Response.StatusCode.value__
         if ($statusCode -eq 422) {
-            Write-Info "Usuario ya existe, continuando..."
+            Write-Info "Usuario ya existe (ignorando)"
         } else {
             Write-Err "Error creando usuario: $_"
         }
     }
 } else {
-    Write-Step "3/4" "Usuario debug omitido (-NoDebugUser)"
+    Write-Step "2/4" "Usuario debug omitido (-NoDebugUser)"
+}
+Write-Host ""
+
+# ----------------------------------------------------------------------------
+# PASO 3: Ejecutar seeds (DESPUES de crear el usuario)
+# ----------------------------------------------------------------------------
+if (-not $NoSeed) {
+    Write-Step "3/4" "Ejecutando seeds..."
+    
+    $seedCount = $SEED_FILES.Count
+    Write-Info "Seeds configurados: $seedCount"
+    
+    foreach ($seedFile in $SEED_FILES) {
+        $seedPath = Join-Path $SeedDir $seedFile
+        
+        if (Test-Path $seedPath) {
+            Write-Info "-> Ejecutando: $seedFile"
+            
+            if (Invoke-SqlFile $seedPath) {
+                Write-Success "  $seedFile ejecutado"
+            } else {
+                Write-Err "  Error en $seedFile"
+                # Continuar con los demas seeds
+            }
+        } else {
+            Write-Host "  [WARN] Archivo no encontrado: $seedFile" -ForegroundColor Yellow
+        }
+    }
+    Write-Success "Seeds completados"
+} else {
+    Write-Step "3/4" "Seeds omitidos (-NoSeed)"
 }
 Write-Host ""
 
