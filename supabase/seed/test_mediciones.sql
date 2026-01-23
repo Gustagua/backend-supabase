@@ -444,6 +444,7 @@ DECLARE
   v_piscina_semiolimpica INT;
   v_piscina_recreativa INT;
   v_piscina_natatorio INT;
+  v_reporte_id INT;
 BEGIN
   -- Obtener usuario debug
   SELECT id INTO v_debug_user_id FROM auth.users WHERE email = 'debug@debug.com' LIMIT 1;
@@ -478,65 +479,89 @@ BEGIN
     JOIN clients.cuentas c ON p.cuenta_id = c.id 
     WHERE c.nombre ILIKE '%Club%' AND p.nombre ILIKE '%Natatorio%' LIMIT 1;
 
-  -- ========== REPORTES DE HOY ==========
+  -- ========== CREAR REPORTES Y SUS MEDICIONES ==========
+  -- Las mediciones ahora van en reporte_mediciones, no en campos de reportes
   
-  -- Reporte 1: Piscina Principal - valores ideales
-  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, sal_ppm, porcentaje_produccion, observaciones, realizado_en)
-  VALUES (v_piscina_principal, v_debug_user_id, 'aprobado', 7.4, 2.0, 3200, 85, 'Piscina en excelente estado. Agua cristalina.', NOW() - INTERVAL '2 hours')
-  ON CONFLICT DO NOTHING;
+  -- Reporte 1: Piscina Principal - valores ideales (salina)
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
+  VALUES (v_piscina_principal, v_debug_user_id, 'aprobado', 'Piscina en excelente estado. Agua cristalina.', NOW() - INTERVAL '2 hours')
+  RETURNING id INTO v_reporte_id;
+  -- Mediciones: pH=7.4, cloro=2.0, sal=3200, producción=85%
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.4); -- pH
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 2, 2.0); -- cloro
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 3, 3200); -- sal
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_entero) VALUES (v_reporte_id, 4, 85); -- producción
   
   -- Reporte 2: Piscina Climatizada - pH ligeramente alto (warning)
-  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, temperatura, observaciones, realizado_en)
-  VALUES (v_piscina_climatizada, v_debug_user_id, 'enviado', 7.7, 1.5, 28.5, 'Temperatura estable. Se ajustó pH.', NOW() - INTERVAL '3 hours')
-  ON CONFLICT DO NOTHING;
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
+  VALUES (v_piscina_climatizada, v_debug_user_id, 'enviado', 'Temperatura estable. Se ajustó pH.', NOW() - INTERVAL '3 hours')
+  RETURNING id INTO v_reporte_id;
+  -- Mediciones: pH=7.7, cloro=1.5, temperatura=28.5
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.7); -- pH
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 2, 1.5); -- cloro
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 5, 28.5); -- temperatura
 
-  -- ========== REPORTES DE AYER ==========
-  
   -- Reporte 3: Piscina Infantil - cloro bajo (warning)
-  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, observaciones, realizado_en)
-  VALUES (v_piscina_infantil, v_debug_user_id, 'observado', 7.2, 0.7, 'Cloro por debajo del ideal. Se agregó producto.', NOW() - INTERVAL '1 day' - INTERVAL '4 hours')
-  ON CONFLICT DO NOTHING;
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
+  VALUES (v_piscina_infantil, v_debug_user_id, 'observado', 'Cloro por debajo del ideal. Se agregó producto.', NOW() - INTERVAL '1 day' - INTERVAL '4 hours')
+  RETURNING id INTO v_reporte_id;
+  -- Mediciones: pH=7.2, cloro=0.7
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.2); -- pH
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 2, 0.7); -- cloro
   
   -- Reporte 4: Semi-olímpica - valores ideales
-  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, observaciones, realizado_en)
-  VALUES (v_piscina_semiolimpica, v_debug_user_id, 'aprobado', 7.3, 2.5, 'Todo en orden.', NOW() - INTERVAL '1 day' - INTERVAL '5 hours')
-  ON CONFLICT DO NOTHING;
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
+  VALUES (v_piscina_semiolimpica, v_debug_user_id, 'aprobado', 'Todo en orden.', NOW() - INTERVAL '1 day' - INTERVAL '5 hours')
+  RETURNING id INTO v_reporte_id;
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.3); -- pH
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 2, 2.5); -- cloro
 
-  -- ========== REPORTES DE HACE 2 DÍAS ==========
-  
   -- Reporte 5: Recreativa - pH crítico bajo
-  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, observaciones, realizado_en)
-  VALUES (v_piscina_recreativa, v_debug_user_id, 'observado', 6.5, 1.8, 'pH muy bajo, se requiere intervención urgente.', NOW() - INTERVAL '2 days' - INTERVAL '3 hours')
-  ON CONFLICT DO NOTHING;
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
+  VALUES (v_piscina_recreativa, v_debug_user_id, 'observado', 'pH muy bajo, se requiere intervención urgente.', NOW() - INTERVAL '2 days' - INTERVAL '3 hours')
+  RETURNING id INTO v_reporte_id;
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 6.5); -- pH crítico
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 2, 1.8); -- cloro
   
   -- Reporte 6: Natatorio - valores ideales con temperatura
-  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, temperatura, observaciones, realizado_en)
-  VALUES (v_piscina_natatorio, v_debug_user_id, 'aprobado', 7.5, 2.2, 27.0, 'Piscina en condiciones óptimas para natación.', NOW() - INTERVAL '2 days' - INTERVAL '6 hours')
-  ON CONFLICT DO NOTHING;
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
+  VALUES (v_piscina_natatorio, v_debug_user_id, 'aprobado', 'Piscina en condiciones óptimas para natación.', NOW() - INTERVAL '2 days' - INTERVAL '6 hours')
+  RETURNING id INTO v_reporte_id;
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.5); -- pH
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 2, 2.2); -- cloro
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 5, 27.0); -- temperatura
 
-  -- ========== REPORTES DE HACE 3 DÍAS ==========
-  
   -- Reporte 7: Piscina Principal - cloro alto (warning)
-  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, sal_ppm, porcentaje_produccion, observaciones, realizado_en)
-  VALUES (v_piscina_principal, v_debug_user_id, 'enviado', 7.4, 3.8, 3400, 90, 'Cloro algo elevado, se redujo producción del clorador.', NOW() - INTERVAL '3 days' - INTERVAL '2 hours')
-  ON CONFLICT DO NOTHING;
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
+  VALUES (v_piscina_principal, v_debug_user_id, 'enviado', 'Cloro algo elevado, se redujo producción del clorador.', NOW() - INTERVAL '3 days' - INTERVAL '2 hours')
+  RETURNING id INTO v_reporte_id;
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.4); -- pH
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 2, 3.8); -- cloro alto
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 3, 3400); -- sal
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_entero) VALUES (v_reporte_id, 4, 90); -- producción
   
   -- Reporte 8: Climatizada - temperatura alta
-  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, temperatura, observaciones, realizado_en)
-  VALUES (v_piscina_climatizada, v_debug_user_id, 'aprobado', 7.3, 1.8, 31.5, 'Temperatura elevada por calor exterior. Se ajustó termostato.', NOW() - INTERVAL '3 days' - INTERVAL '4 hours')
-  ON CONFLICT DO NOTHING;
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
+  VALUES (v_piscina_climatizada, v_debug_user_id, 'aprobado', 'Temperatura elevada por calor exterior. Se ajustó termostato.', NOW() - INTERVAL '3 days' - INTERVAL '4 hours')
+  RETURNING id INTO v_reporte_id;
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.3); -- pH
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 2, 1.8); -- cloro
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 5, 31.5); -- temp alta
 
-  -- ========== REPORTES DE HACE UNA SEMANA ==========
+  -- Reporte 9: Infantil - valores perfectos (revisado)
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en, revisor_id, revisado_en)
+  VALUES (v_piscina_infantil, v_debug_user_id, 'aprobado', 'Control rutinario sin novedades.', NOW() - INTERVAL '7 days', v_debug_user_id, NOW() - INTERVAL '6 days')
+  RETURNING id INTO v_reporte_id;
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.4); -- pH
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 2, 2.0); -- cloro
   
-  -- Reporte 9: Infantil - valores perfectos
-  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, observaciones, realizado_en, revisor_id, revisado_en)
-  VALUES (v_piscina_infantil, v_debug_user_id, 'aprobado', 7.4, 2.0, 'Control rutinario sin novedades.', NOW() - INTERVAL '7 days', v_debug_user_id, NOW() - INTERVAL '6 days')
-  ON CONFLICT DO NOTHING;
-  
-  -- Reporte 10: Semi-olímpica - sal baja (para testing)
-  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, sal_ppm, observaciones, realizado_en)
-  VALUES (v_piscina_semiolimpica, v_debug_user_id, 'enviado', 7.2, 1.5, 2600, 'Nota: Sal agregada para test aunque no es salina.', NOW() - INTERVAL '7 days' - INTERVAL '5 hours')
-  ON CONFLICT DO NOTHING;
+  -- Reporte 10: Semi-olímpica - con sal para test
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
+  VALUES (v_piscina_semiolimpica, v_debug_user_id, 'enviado', 'Nota: Sal agregada para test aunque no es salina.', NOW() - INTERVAL '7 days' - INTERVAL '5 hours')
+  RETURNING id INTO v_reporte_id;
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.2); -- pH
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 2, 1.5); -- cloro
+  INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 3, 2600); -- sal
 
-  RAISE NOTICE 'Reportes de prueba creados exitosamente (10 reportes con diferentes mediciones)';
+  RAISE NOTICE 'Reportes de prueba creados exitosamente (10 reportes con mediciones en reporte_mediciones)';
 END $$;
