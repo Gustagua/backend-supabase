@@ -12,12 +12,7 @@ interface ReportPayload {
   piscina_id: number;
   piletero_id: string;
   estado?: string;
-  reactivo_ph?: number;
-  reactivo_cloro?: number;
-  sal_ppm?: number;
-  temperatura?: number;
-  porcentaje_produccion?: number;
-  estado_piscina?: string;
+  // Las mediciones ahora van en el array mediciones, no como campos directos
   observaciones?: string;
   realizado_en?: string;
   mediciones?: Array<{
@@ -119,17 +114,11 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // Crear el reporte con transacción usando RPC
-    // Para transacciones complejas, usamos una función SQL
+    // Crear el reporte - las mediciones se insertan por separado en reporte_mediciones
     const reporteData = {
       piscina_id: payload.piscina_id,
       piletero_id: payload.piletero_id || user.id,
       estado: payload.estado || "enviado",
-      reactivo_ph: payload.reactivo_ph,
-      reactivo_cloro: payload.reactivo_cloro,
-      sal_ppm: payload.sal_ppm,
-      temperatura: payload.temperatura,
-      porcentaje_produccion: payload.porcentaje_produccion,
       observaciones: payload.observaciones,
       realizado_en: payload.realizado_en || new Date().toISOString(),
       client_local_id: payload.client_local_id,
