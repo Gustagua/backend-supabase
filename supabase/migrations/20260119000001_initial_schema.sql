@@ -389,11 +389,6 @@ CREATE TABLE pileteria.reportes (
   piscina_id BIGINT NOT NULL REFERENCES pileteria.piscinas(id) ON DELETE RESTRICT,
   piletero_id UUID NOT NULL REFERENCES worker.profiles(id) ON DELETE RESTRICT,
   estado pileteria.estado_reporte NOT NULL DEFAULT 'enviado',
-  reactivo_ph NUMERIC(4,2),  -- pH entre 0.00 y 14.00
-  reactivo_cloro NUMERIC(5,2),  -- Cloro en ppm
-  sal_ppm NUMERIC(6,0),  -- Sal en ppm (para piscinas salinas)
-  temperatura NUMERIC(4,1),  -- Temperatura del agua
-  porcentaje_produccion SMALLINT CHECK (porcentaje_produccion BETWEEN 0 AND 100),
   observaciones TEXT,
   realizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   revisado_en TIMESTAMPTZ,
