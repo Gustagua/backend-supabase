@@ -431,3 +431,112 @@ BEGIN
 
   RAISE NOTICE 'Cuentas de prueba asignadas al usuario debug: Hotel Paradise (principal), Club Norte';
 END $$;
+
+-- ===========================================
+-- REPORTES DE PRUEBA CON MEDICIONES
+-- ===========================================
+DO $$
+DECLARE
+  v_debug_user_id UUID;
+  v_piscina_principal INT;
+  v_piscina_climatizada INT;
+  v_piscina_infantil INT;
+  v_piscina_semiolimpica INT;
+  v_piscina_recreativa INT;
+  v_piscina_natatorio INT;
+BEGIN
+  -- Obtener usuario debug
+  SELECT id INTO v_debug_user_id FROM auth.users WHERE email = 'debug@debug.com' LIMIT 1;
+  
+  IF v_debug_user_id IS NULL THEN
+    RAISE NOTICE 'Usuario debug no encontrado, no se crearán reportes de prueba';
+    RETURN;
+  END IF;
+  
+  -- Obtener IDs de piscinas
+  SELECT p.id INTO v_piscina_principal FROM pileteria.piscinas p 
+    JOIN clients.cuentas c ON p.cuenta_id = c.id 
+    WHERE c.nombre ILIKE '%Paradise%' AND p.nombre ILIKE '%Principal%' LIMIT 1;
+  
+  SELECT p.id INTO v_piscina_climatizada FROM pileteria.piscinas p 
+    JOIN clients.cuentas c ON p.cuenta_id = c.id 
+    WHERE c.nombre ILIKE '%Paradise%' AND p.nombre ILIKE '%Climatizada%' LIMIT 1;
+  
+  SELECT p.id INTO v_piscina_infantil FROM pileteria.piscinas p 
+    JOIN clients.cuentas c ON p.cuenta_id = c.id 
+    WHERE c.nombre ILIKE '%Paradise%' AND p.nombre ILIKE '%Infantil%' LIMIT 1;
+  
+  SELECT p.id INTO v_piscina_semiolimpica FROM pileteria.piscinas p 
+    JOIN clients.cuentas c ON p.cuenta_id = c.id 
+    WHERE c.nombre ILIKE '%Club%' AND p.nombre ILIKE '%Semi%' LIMIT 1;
+  
+  SELECT p.id INTO v_piscina_recreativa FROM pileteria.piscinas p 
+    JOIN clients.cuentas c ON p.cuenta_id = c.id 
+    WHERE c.nombre ILIKE '%Club%' AND p.nombre ILIKE '%Recreativa%' LIMIT 1;
+  
+  SELECT p.id INTO v_piscina_natatorio FROM pileteria.piscinas p 
+    JOIN clients.cuentas c ON p.cuenta_id = c.id 
+    WHERE c.nombre ILIKE '%Club%' AND p.nombre ILIKE '%Natatorio%' LIMIT 1;
+
+  -- ========== REPORTES DE HOY ==========
+  
+  -- Reporte 1: Piscina Principal - valores ideales
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, sal_ppm, porcentaje_produccion, observaciones, realizado_en)
+  VALUES (v_piscina_principal, v_debug_user_id, 'aprobado', 7.4, 2.0, 3200, 85, 'Piscina en excelente estado. Agua cristalina.', NOW() - INTERVAL '2 hours')
+  ON CONFLICT DO NOTHING;
+  
+  -- Reporte 2: Piscina Climatizada - pH ligeramente alto (warning)
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, temperatura, observaciones, realizado_en)
+  VALUES (v_piscina_climatizada, v_debug_user_id, 'enviado', 7.7, 1.5, 28.5, 'Temperatura estable. Se ajustó pH.', NOW() - INTERVAL '3 hours')
+  ON CONFLICT DO NOTHING;
+
+  -- ========== REPORTES DE AYER ==========
+  
+  -- Reporte 3: Piscina Infantil - cloro bajo (warning)
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, observaciones, realizado_en)
+  VALUES (v_piscina_infantil, v_debug_user_id, 'observado', 7.2, 0.7, 'Cloro por debajo del ideal. Se agregó producto.', NOW() - INTERVAL '1 day' - INTERVAL '4 hours')
+  ON CONFLICT DO NOTHING;
+  
+  -- Reporte 4: Semi-olímpica - valores ideales
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, observaciones, realizado_en)
+  VALUES (v_piscina_semiolimpica, v_debug_user_id, 'aprobado', 7.3, 2.5, 'Todo en orden.', NOW() - INTERVAL '1 day' - INTERVAL '5 hours')
+  ON CONFLICT DO NOTHING;
+
+  -- ========== REPORTES DE HACE 2 DÍAS ==========
+  
+  -- Reporte 5: Recreativa - pH crítico bajo
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, observaciones, realizado_en)
+  VALUES (v_piscina_recreativa, v_debug_user_id, 'observado', 6.5, 1.8, 'pH muy bajo, se requiere intervención urgente.', NOW() - INTERVAL '2 days' - INTERVAL '3 hours')
+  ON CONFLICT DO NOTHING;
+  
+  -- Reporte 6: Natatorio - valores ideales con temperatura
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, temperatura, observaciones, realizado_en)
+  VALUES (v_piscina_natatorio, v_debug_user_id, 'aprobado', 7.5, 2.2, 27.0, 'Piscina en condiciones óptimas para natación.', NOW() - INTERVAL '2 days' - INTERVAL '6 hours')
+  ON CONFLICT DO NOTHING;
+
+  -- ========== REPORTES DE HACE 3 DÍAS ==========
+  
+  -- Reporte 7: Piscina Principal - cloro alto (warning)
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, sal_ppm, porcentaje_produccion, observaciones, realizado_en)
+  VALUES (v_piscina_principal, v_debug_user_id, 'enviado', 7.4, 3.8, 3400, 90, 'Cloro algo elevado, se redujo producción del clorador.', NOW() - INTERVAL '3 days' - INTERVAL '2 hours')
+  ON CONFLICT DO NOTHING;
+  
+  -- Reporte 8: Climatizada - temperatura alta
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, temperatura, observaciones, realizado_en)
+  VALUES (v_piscina_climatizada, v_debug_user_id, 'aprobado', 7.3, 1.8, 31.5, 'Temperatura elevada por calor exterior. Se ajustó termostato.', NOW() - INTERVAL '3 days' - INTERVAL '4 hours')
+  ON CONFLICT DO NOTHING;
+
+  -- ========== REPORTES DE HACE UNA SEMANA ==========
+  
+  -- Reporte 9: Infantil - valores perfectos
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, observaciones, realizado_en, revisor_id, revisado_en)
+  VALUES (v_piscina_infantil, v_debug_user_id, 'aprobado', 7.4, 2.0, 'Control rutinario sin novedades.', NOW() - INTERVAL '7 days', v_debug_user_id, NOW() - INTERVAL '6 days')
+  ON CONFLICT DO NOTHING;
+  
+  -- Reporte 10: Semi-olímpica - sal baja (para testing)
+  INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, reactivo_ph, reactivo_cloro, sal_ppm, observaciones, realizado_en)
+  VALUES (v_piscina_semiolimpica, v_debug_user_id, 'enviado', 7.2, 1.5, 2600, 'Nota: Sal agregada para test aunque no es salina.', NOW() - INTERVAL '7 days' - INTERVAL '5 hours')
+  ON CONFLICT DO NOTHING;
+
+  RAISE NOTICE 'Reportes de prueba creados exitosamente (10 reportes con diferentes mediciones)';
+END $$;

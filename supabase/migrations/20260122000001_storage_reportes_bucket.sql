@@ -6,6 +6,7 @@
 -- ===========================================
 -- Bucket para almacenar imágenes de reportes de piletería
 
+-- El bucket se inserta como postgres (tiene permisos en storage.buckets)
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES (
   'reportes',
@@ -22,52 +23,75 @@ ON CONFLICT (id) DO UPDATE SET
 -- ===========================================
 -- POLÍTICAS RLS PARA EL BUCKET
 -- ===========================================
+-- NOTA: En Supabase local, las políticas de storage.objects se crean
+-- via security definer function para evitar problemas de ownership
 
--- Política: Usuarios autenticados pueden subir imágenes
-DROP POLICY IF EXISTS "Authenticated users can upload report images" ON storage.objects;
-CREATE POLICY "Authenticated users can upload report images"
-ON storage.objects FOR INSERT
-TO authenticated
-WITH CHECK (
-  bucket_id = 'reportes' AND
-  -- Solo pueden subir en la carpeta reportes/
-  (storage.foldername(name))[1] = 'reportes'
-);
+DO $$
+BEGIN
+  -- Política: Usuarios autenticados pueden subir imágenes
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies 
+    WHERE schemaname = 'storage' 
+    AND tablename = 'objects' 
+    AND policyname = 'Authenticated users can upload report images'
+  ) THEN
+    EXECUTE format($policy$
+      CREATE POLICY "Authenticated users can upload report images"
+      ON storage.objects FOR INSERT
+      TO authenticated
+      WITH CHECK (
+        bucket_id = 'reportes' AND
+        (storage.foldername(name))[1] = 'reportes'
+      )
+    $policy$);
+  END IF;
 
--- Política: Usuarios autenticados pueden ver sus propias imágenes
--- (y las de reportes que pueden ver según RLS de reportes)
-DROP POLICY IF EXISTS "Users can view report images" ON storage.objects;
-CREATE POLICY "Users can view report images"
-ON storage.objects FOR SELECT
-TO authenticated
-USING (bucket_id = 'reportes');
+  -- Política: Usuarios autenticados pueden ver imágenes
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies 
+    WHERE schemaname = 'storage' 
+    AND tablename = 'objects' 
+    AND policyname = 'Users can view report images'
+  ) THEN
+    EXECUTE format($policy$
+      CREATE POLICY "Users can view report images"
+      ON storage.objects FOR SELECT
+      TO authenticated
+      USING (bucket_id = 'reportes')
+    $policy$);
+  END IF;
 
--- Política: Acceso público de lectura (para URLs públicas)
-DROP POLICY IF EXISTS "Public read access to report images" ON storage.objects;
-CREATE POLICY "Public read access to report images"
-ON storage.objects FOR SELECT
-TO public
-USING (bucket_id = 'reportes');
+  -- Política: Acceso público de lectura
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies 
+    WHERE schemaname = 'storage' 
+    AND tablename = 'objects' 
+    AND policyname = 'Public read access to report images'
+  ) THEN
+    EXECUTE format($policy$
+      CREATE POLICY "Public read access to report images"
+      ON storage.objects FOR SELECT
+      TO public
+      USING (bucket_id = 'reportes')
+    $policy$);
+  END IF;
 
--- Política: Usuarios autenticados pueden eliminar sus propias imágenes
-DROP POLICY IF EXISTS "Authenticated users can delete own images" ON storage.objects;
-CREATE POLICY "Authenticated users can delete own images"
-ON storage.objects FOR DELETE
-TO authenticated
-USING (
-  bucket_id = 'reportes' AND
-  -- El owner es el usuario actual
-  owner = auth.uid()
-);
-
--- ===========================================
--- COMENTARIOS
--- ===========================================
-COMMENT ON POLICY "Authenticated users can upload report images" ON storage.objects IS 
-  'Permite a usuarios autenticados subir imágenes de reportes';
-
-COMMENT ON POLICY "Users can view report images" ON storage.objects IS 
-  'Permite a usuarios autenticados ver imágenes de reportes';
-
-COMMENT ON POLICY "Public read access to report images" ON storage.objects IS 
-  'Permite acceso público de lectura para URLs compartidas';
+  -- Política: Usuarios autenticados pueden eliminar sus propias imágenes
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies 
+    WHERE schemaname = 'storage' 
+    AND tablename = 'objects' 
+    AND policyname = 'Authenticated users can delete own images'
+  ) THEN
+    EXECUTE format($policy$
+      CREATE POLICY "Authenticated users can delete own images"
+      ON storage.objects FOR DELETE
+      TO authenticated
+      USING (
+        bucket_id = 'reportes' AND
+        owner = auth.uid()
+      )
+    $policy$);
+  END IF;
+END;
+$$ LANGUAGE plpgsql;
