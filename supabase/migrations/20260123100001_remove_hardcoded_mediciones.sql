@@ -94,6 +94,15 @@ ALTER TABLE pileteria.reportes
 -- 3. Actualizar función RPC submit_reporte (sin campos legacy)
 -- =============================================================================
 
+-- Eliminar TODAS las versiones anteriores para evitar ambigüedad
+DROP FUNCTION IF EXISTS pileteria.submit_reporte(
+  BIGINT, TEXT, TEXT, NUMERIC, NUMERIC, NUMERIC, NUMERIC, INTEGER, TEXT, TIMESTAMPTZ, JSON, JSON, JSON, JSON
+);
+DROP FUNCTION IF EXISTS pileteria.submit_reporte(
+  INT, TEXT, TEXT, NUMERIC, NUMERIC, NUMERIC, NUMERIC, INT, TEXT, TIMESTAMPTZ,
+  pileteria.medicion_input[], pileteria.tarea_input[], pileteria.item_input[], pileteria.imagen_input[]
+);
+
 CREATE OR REPLACE FUNCTION pileteria.submit_reporte(
   p_piscina_id INT,
   p_client_local_id TEXT,
@@ -264,8 +273,14 @@ EXCEPTION
 END;
 $$;
 
--- Permisos
-GRANT EXECUTE ON FUNCTION pileteria.submit_reporte TO authenticated;
+-- Permisos (con firma específica para evitar ambigüedad)
+GRANT EXECUTE ON FUNCTION pileteria.submit_reporte(
+  INT, TEXT, TEXT, TEXT, TIMESTAMPTZ,
+  pileteria.medicion_input[], pileteria.tarea_input[], pileteria.item_input[], pileteria.imagen_input[]
+) TO authenticated;
 
-COMMENT ON FUNCTION pileteria.submit_reporte IS 
+COMMENT ON FUNCTION pileteria.submit_reporte(
+  INT, TEXT, TEXT, TEXT, TIMESTAMPTZ,
+  pileteria.medicion_input[], pileteria.tarea_input[], pileteria.item_input[], pileteria.imagen_input[]
+) IS 
   'Inserta un reporte completo atómicamente. Las mediciones se guardan en reporte_mediciones.';
