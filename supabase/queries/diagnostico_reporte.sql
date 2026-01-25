@@ -8,19 +8,19 @@
 -- ╚══════════════════════════════════════════════════════════════════════════╝
 
 -- Cambiar el ID según el reporte que quieras ver
-WITH reporte_id AS (SELECT 1 AS id) -- ← CAMBIAR AQUÍ
+WITH reporte_id AS (SELECT 1::BIGINT AS id) -- ← CAMBIAR AQUÍ
 
 SELECT 
     r.id,
     r.piscina_id,
     p.nombre AS piscina_nombre,
     c.nombre AS cliente_nombre,
-    r.estado,
+    r.estado::TEXT AS estado,
     r.observaciones,
     r.realizado_en,
     r.created_at,
     r.client_local_id,
-    w.nombre || ' ' || w.apellido AS piletero
+    COALESCE(w.nombre || ' ' || COALESCE(w.apellido, ''), 'N/A') AS piletero
 FROM pileteria.reportes r
 JOIN pileteria.piscinas p ON r.piscina_id = p.id
 JOIN clients.cuentas c ON p.cuenta_id = c.id
@@ -31,13 +31,14 @@ WHERE r.id = (SELECT id FROM reporte_id);
 -- ║ 2. MEDICIONES DEL REPORTE                                                 ║
 -- ╚══════════════════════════════════════════════════════════════════════════╝
 
-WITH reporte_id AS (SELECT 1 AS id) -- ← CAMBIAR AQUÍ
+WITH reporte_id AS (SELECT 1::BIGINT AS id) -- ← CAMBIAR AQUÍ
 
 SELECT 
     rm.id,
     rm.reporte_id,
     mt.codigo AS medicion_codigo,
     mt.nombre AS medicion_nombre,
+    mt.unidad,
     rm.valor_decimal,
     rm.valor_entero,
     rm.valor_enum,
@@ -51,13 +52,14 @@ ORDER BY mt.orden;
 -- ║ 3. TAREAS DEL REPORTE                                                     ║
 -- ╚══════════════════════════════════════════════════════════════════════════╝
 
-WITH reporte_id AS (SELECT 1 AS id) -- ← CAMBIAR AQUÍ
+WITH reporte_id AS (SELECT 1::BIGINT AS id) -- ← CAMBIAR AQUÍ
 
 SELECT 
     rt.reporte_id,
     rt.tarea_id,
-    t.codigo AS tarea_codigo,
+    t.id AS tarea_id_full,
     t.nombre AS tarea_nombre,
+    t.descripcion,
     rt.observacion
 FROM pileteria.reporte_tareas rt
 JOIN pileteria.tareas t ON rt.tarea_id = t.id
@@ -68,22 +70,26 @@ ORDER BY t.nombre;
 -- ║ 4. PRODUCTOS/ITEMS DEL REPORTE                                            ║
 -- ╚══════════════════════════════════════════════════════════════════════════╝
 
-WITH reporte_id AS (SELECT 1 AS id) -- ← CAMBIAR AQUÍ
+WITH reporte_id AS (SELECT 1::BIGINT AS id) -- ← CAMBIAR AQUÍ
 
 SELECT 
     ri.reporte_id,
     ri.item_id,
     i.codigo AS item_codigo,
     i.nombre AS item_nombre,
+    m.nombre AS marca_nombre,
+    u.abreviatura AS unidad,
     ri.cantidad_usada,
     ri.nombre_snapshot,
     ri.marca_snapshot
 FROM pileteria.reporte_items ri
 JOIN stock.items i ON ri.item_id = i.id
+LEFT JOIN stock.marcas m ON i.marca_id = m.id
+LEFT JOIN stock.unidades_medida u ON i.unidad_medida_id = u.id
 WHERE ri.reporte_id = (SELECT id FROM reporte_id)
 ORDER BY i.nombre;
 
--- ╔══════════════════════════════════════════════════════════════════════════╗
+-- ╔════════════════════════::BIGINT══════════════════════════════════════════════════╗
 -- ║ 5. IMÁGENES DEL REPORTE                                                   ║
 -- ╚══════════════════════════════════════════════════════════════════════════╝
 
@@ -108,7 +114,8 @@ SELECT
     r.client_local_id,
     r.piscina_id,
     p.nombre AS piscina_nombre,
-    r.estado,
+    c.nombre AS cliente_nombre,
+    r.estado::TEXT,
     r.realizado_en,
     r.created_at,
     (SELECT COUNT(*) FROM pileteria.reporte_mediciones WHERE reporte_id = r.id) AS mediciones_count,
@@ -117,6 +124,7 @@ SELECT
     (SELECT COUNT(*) FROM pileteria.reporte_imagenes WHERE reporte_id = r.id) AS imagenes_count
 FROM pileteria.reportes r
 JOIN pileteria.piscinas p ON r.piscina_id = p.id
+JOIN clients.cuentas c ON p.cuenta_id = c.id
 WHERE r.client_local_id = '201_20260119' -- ← CAMBIAR AQUÍ
 ORDER BY r.created_at DESC;
 
@@ -129,7 +137,7 @@ SELECT
     r.client_local_id,
     p.nombre AS piscina_nombre,
     c.nombre AS cliente_nombre,
-    r.estado,
+    r.estado::TEXT,
     r.realizado_en,
     r.created_at,
     (SELECT COUNT(*) FROM pileteria.reporte_mediciones WHERE reporte_id = r.id) AS mediciones,
@@ -160,9 +168,9 @@ SELECT jsonb_build_object(
             'id', r.id,
             'client_local_id', r.client_local_id,
             'piscina_id', r.piscina_id,
-            'piscina_nombre', p.nombre,
+            'piscina_nombre', p.nombre::TEXT,
             'cliente_nombre', c.nombre,
-            'estado', r.estado,
+            'estado', r.estado::TEXT,
             'observaciones', r.observaciones,
             'realizado_en', r.realizado_en,
             'created_at', r.created_at
@@ -176,6 +184,7 @@ SELECT jsonb_build_object(
         SELECT jsonb_agg(jsonb_build_object(
             'tipo', mt.nombre,
             'codigo', mt.codigo,
+            'unidad', mt.unidad,
             'valor_decimal', rm.valor_decimal,
             'valor_entero', rm.valor_entero,
             'valor_enum', rm.valor_enum,
@@ -187,8 +196,9 @@ SELECT jsonb_build_object(
     ),
     'tareas', (
         SELECT jsonb_agg(jsonb_build_object(
+            'id', t.id,
             'nombre', t.nombre,
-            'codigo', t.codigo,
+            'descripcion', t.descripcion,
             'observacion', rt.observacion
         ) ORDER BY t.nombre)
         FROM pileteria.reporte_tareas rt
@@ -199,12 +209,16 @@ SELECT jsonb_build_object(
         SELECT jsonb_agg(jsonb_build_object(
             'nombre', i.nombre,
             'codigo', i.codigo,
+            'marca', m.nombre,
+            'unidad', u.abreviatura,
             'cantidad_usada', ri.cantidad_usada,
             'nombre_snapshot', ri.nombre_snapshot,
             'marca_snapshot', ri.marca_snapshot
         ) ORDER BY i.nombre)
         FROM pileteria.reporte_items ri
         JOIN stock.items i ON ri.item_id = i.id
+        LEFT JOIN stock.marcas m ON i.marca_id = m.id
+        LEFT JOIN stock.unidades_medida u ON i.unidad_medida_id = u.id
         WHERE ri.reporte_id = (SELECT id FROM reporte_id)
     ),
     'imagenes', (
