@@ -28,19 +28,18 @@
 
 ---
 
-## Fase 3: GPG Mobile 📱
+## Fase 3: GPG Mobile 📱 ✅ COMPLETADA
 
-### 3.1 Modelos Hive
-- [ ] **Actualizar** `TareaPiscinaModel` (`infra/storage/adapters/`)
-  - Agregar campos con `@HiveField`
-  - Incrementar `schemaVersion`
-  - Actualizar `toEntity()` / `fromEntity()`
+### 3.1 Modelos Hive ✅
+- [x] `TareaPiscinaModel` actualizado con campos de scheduling
+  - Campos: `tipoFrecuencia`, `diasSemana`, `intervalo`, `prioridad`, `ultimaEjecucion`, `activo`
+  - `schemaVersion = 2`
+  - `toEntity()` / `fromEntity()` implementados
 
-- [ ] **Deprecar** `TaskConfigModel`
-  - Dejar para backward compatibility de boxes existentes
+- [x] `TaskConfigModel` ya no existe (unificado en TareaPiscina)
 
-### 3.2 Servicio de Scheduling
-- [ ] **Crear** `TaskSchedulingService` (`domain/services/`)
+### 3.2 Servicio de Scheduling ✅
+- [x] `TaskSchedulingService` creado en `domain/services/`
   ```dart
   enum TaskClassification { overdue, today, upcoming, optional }
   
@@ -50,34 +49,27 @@
     bool isOverdue(TareaPiscina tarea, DateTime now);
     bool isDueToday(TareaPiscina tarea, DateTime now);
     DateTime? getNextDueDate(TareaPiscina tarea, DateTime from);
+    int getDaysOverdue(TareaPiscina tarea, DateTime now);
+    Map<TaskClassification, List<TareaPiscina>> groupByClassification(...);
   }
   ```
 
-### 3.3 Repository
-- [ ] **Actualizar** `CatalogRepository`
-  - Ajustar `getTareasByPiscina()` para incluir nuevos campos
-  - Eliminar o deprecar `getTaskConfigs()`
+### 3.3 Repository ✅
+- [x] `CatalogRepository.getTareasByPiscina()` incluye campos de scheduling
+- [x] `TareaPiscina` en `gustagua_core` con helpers: `tieneProgramacion`, `diasDesdeUltimaEjecucion`
 
-- [ ] **Actualizar** `CatalogRepositoryImpl`
-  - Ajustar sync para traer campos de frecuencia
-  - Remover sync de `task_config`
+### 3.4 UI - ReportFormView ✅
+- [x] Sección de tareas con 3 grupos visuales:
+  1. 🔴 **Atrasadas** - Fondo/borde rojo suave, icono ⚠️, texto de días de atraso
+  2. 📅 **Hoy** - Fondo/borde cyan, icono today
+  3. 📋 **Opcionales** - Estilo normal con fecha próxima si aplica
 
-### 3.4 UI - ReportFormView
-- [ ] **Actualizar** sección de tareas con 3 grupos:
-  1. 🔴 **Atrasadas** - Con indicador de días de atraso
-  2. 📅 **Hoy** - Tareas programadas para hoy
-  3. 📋 **Opcionales/Próximas** - Sin programar + próximos días con fecha
-
-- [ ] **Diseño visual**:
-  - Atrasadas: borde/fondo rojo suave, icono ⚠️
-  - Hoy: borde/fondo azul, icono 📅
-  - Opcionales: estilo normal, si tiene fecha mostrar "Mañana", "Miércoles", etc.
-
-### 3.5 ViewModel
-- [ ] **Actualizar** `ReportFormViewModel`
-  - Inyectar `TaskSchedulingService`
-  - Agrupar tareas por clasificación
-  - Exponer `tareasAtrasadas`, `tareasHoy`, `tareasOpcionales`
+### 3.5 ViewModel ✅
+- [x] `ReportFormViewModel` actualizado:
+  - `TaskSchedulingService` inyectado
+  - Tareas agrupadas por clasificación
+  - Getters: `tareasAtrasadas`, `tareasHoy`, `tareasOpcionales`, `tieneTareasAtrasadas`
+  - `schedulingService` expuesto para info de fechas
 
 ---
 
