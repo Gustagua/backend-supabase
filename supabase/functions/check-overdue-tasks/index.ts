@@ -1,21 +1,35 @@
 /**
  * WORKER: CHECK OVERDUE TASKS
  * 
- * Detecta tareas atrasadas y envía notificaciones a los pileteros responsables.
+ * Detecta tareas atrasadas y envía notificaciones según la configuración
+ * de escalamiento definida en cada tarea_piscina.
  * 
- * Este worker está diseñado para ejecutarse periódicamente (cron job):
- *   - Cada hora: detectar tareas recién atrasadas
- *   - Cada mañana: resumen de tareas del día
+ * Ejecutado como cron job cada 3 horas.
  * 
- * Usa la función SQL pileteria.get_tareas_atrasadas() para obtener los datos.
+ * Lógica de escalamiento:
+ *   - Cada tarea tiene notificacion_config con reglas por días de atraso
+ *   - Las reglas definen: destinatarios (piletero/supervisor/admin) y canales
+ *   - Ejemplo: 1-2 días → solo piletero por inapp
+ *              3-6 días → piletero + supervisor por inapp + whatsapp
+ *              7+ días  → todos por inapp + whatsapp + email
+ * 
+ * Usa la función SQL pileteria.get_tareas_atrasadas() que retorna toda la info.
  */
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient, SupabaseClient } from "jsr:@supabase/supabase-js@2";
+import { Channel } from "../_shared/notification-types.ts";
 
 // ============================================================================
 // TYPES
 // ============================================================================
+
+interface NotificationRule {
+  dias_atraso_min: number;
+  dias_atraso_max: number | null;
+  destinatarios: ('piletero' | 'supervisor' | 'admin')[];
+  canales: Channel[];
+}
 
 interface OverdueTask {
   tarea_piscina_id: number;
@@ -26,15 +40,24 @@ interface OverdueTask {
   cuenta_id: string;
   cuenta_nombre: string;
   tipo_frecuencia: string;
+  obligatorio: boolean;
   ultima_ejecucion: string | null;
   dias_atraso: number;
+  prioridad: number;
+  // Config desde tabla notifications.task_notification_config
+  notificacion_enabled: boolean;
+  notificacion_reglas: NotificationRule[];
+  // Destinatarios pre-calculados
   piletero_ids: string[];
+  supervisor_ids: string[];
+  admin_ids: string[];
 }
 
 interface WorkerResult {
   success: boolean;
   tasks_found: number;
   notifications_sent: number;
+  notifications_skipped: number;
   errors: string[];
 }
 
@@ -48,14 +71,99 @@ const corsHeaders = {
 };
 
 // ============================================================================
-// HELPER: Get base URL for Edge Functions
+// HELPERS
 // ============================================================================
 
 function getNotifyUrl(): string {
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  // En producción: https://xxx.supabase.co/functions/v1/notify
-  // En local: http://localhost:54321/functions/v1/notify
   return `${supabaseUrl}/functions/v1/notify/template`;
+}
+
+/**
+ * Encuentra la regla de notificación aplicable según días de atraso.
+ */
+function findApplicableRule(
+  enabled: boolean,
+  reglas: NotificationRule[],
+  diasAtraso: number
+): NotificationRule | null {
+  if (!enabled || !reglas) return null;
+  
+  for (const regla of reglas) {
+    const minOk = diasAtraso >= regla.dias_atraso_min;
+    const maxOk = regla.dias_atraso_max === null || diasAtraso <= regla.dias_atraso_max;
+    
+    if (minOk && maxOk) {
+      return regla;
+    }
+  }
+  
+  return null;
+}
+
+/**
+ * Obtiene los IDs de destinatarios según la regla.
+ */
+function getRecipientIds(
+  task: OverdueTask,
+  destinatarios: ('piletero' | 'supervisor' | 'admin')[]
+): string[] {
+  const ids = new Set<string>();
+  
+  for (const tipo of destinatarios) {
+    let sourceIds: string[] = [];
+    
+    switch (tipo) {
+      case 'piletero':
+        sourceIds = task.piletero_ids || [];
+        break;
+      case 'supervisor':
+        sourceIds = task.supervisor_ids || [];
+        break;
+      case 'admin':
+        sourceIds = task.admin_ids || [];
+        break;
+    }
+    
+    for (const id of sourceIds) {
+      if (id) ids.add(id);
+    }
+  }
+  
+  return Array.from(ids);
+}
+
+/**
+ * Determina la prioridad de la notificación según días de atraso.
+ */
+function getPriorityFromDays(diasAtraso: number): 'low' | 'normal' | 'high' | 'critical' {
+  if (diasAtraso >= 7) return 'critical';
+  if (diasAtraso >= 3) return 'high';
+  if (diasAtraso >= 1) return 'normal';
+  return 'low';
+}
+
+/**
+ * Verifica si ya se envió una notificación similar recientemente.
+ */
+async function wasRecentlyNotified(
+  supabase: SupabaseClient,
+  recipientId: string,
+  taskId: number,
+  hoursAgo: number = 3
+): Promise<boolean> {
+  const cutoff = new Date(Date.now() - hoursAgo * 60 * 60 * 1000).toISOString();
+  
+  const { data } = await supabase
+    .schema('notifications')
+    .from('notifications')
+    .select('id')
+    .eq('recipient_id', recipientId)
+    .eq('source_ref', `tarea_piscina:${taskId}`)
+    .gte('created_at', cutoff)
+    .limit(1);
+  
+  return data !== null && data.length > 0;
 }
 
 // ============================================================================
@@ -69,6 +177,7 @@ async function checkOverdueTasks(): Promise<WorkerResult> {
   
   const errors: string[] = [];
   let notificationsSent = 0;
+  let notificationsSkipped = 0;
   
   // 1. Obtener tareas atrasadas usando la función SQL
   const { data: overdueTasks, error: fetchError } = await supabase
@@ -80,6 +189,7 @@ async function checkOverdueTasks(): Promise<WorkerResult> {
       success: false,
       tasks_found: 0,
       notifications_sent: 0,
+      notifications_skipped: 0,
       errors: [fetchError.message],
     };
   }
@@ -92,29 +202,51 @@ async function checkOverdueTasks(): Promise<WorkerResult> {
       success: true,
       tasks_found: 0,
       notifications_sent: 0,
+      notifications_skipped: 0,
       errors: [],
     };
   }
   
-  // 2. Agrupar por piletero para evitar spam
-  // Un piletero puede tener varias tareas atrasadas, las agrupamos
-  const tasksByPiletero = new Map<string, OverdueTask[]>();
-  
-  for (const task of tasks) {
-    for (const pileteroId of task.piletero_ids) {
-      if (!tasksByPiletero.has(pileteroId)) {
-        tasksByPiletero.set(pileteroId, []);
-      }
-      tasksByPiletero.get(pileteroId)!.push(task);
-    }
-  }
-  
-  // 3. Enviar notificaciones
   const notifyUrl = getNotifyUrl();
   
-  for (const [pileteroId, pileteroTasks] of tasksByPiletero) {
-    // Si tiene muchas tareas atrasadas, enviar resumen
-    if (pileteroTasks.length > 3) {
+  // 2. Procesar cada tarea atrasada
+  for (const task of tasks) {
+    // Encontrar la regla aplicable según días de atraso
+    const regla = findApplicableRule(
+      task.notificacion_enabled, 
+      task.notificacion_reglas, 
+      task.dias_atraso
+    );
+    
+    if (!regla) {
+      console.log(`No applicable rule for task ${task.tarea_piscina_id} (${task.dias_atraso} days)`);
+      continue;
+    }
+    
+    // Obtener destinatarios según la regla
+    const recipientIds = getRecipientIds(task, regla.destinatarios);
+    
+    if (recipientIds.length === 0) {
+      console.log(`No recipients for task ${task.tarea_piscina_id}`);
+      continue;
+    }
+    
+    // Enviar a cada destinatario
+    for (const recipientId of recipientIds) {
+      // Verificar que no hayamos notificado recientemente (evitar spam)
+      const recentlyNotified = await wasRecentlyNotified(
+        supabase,
+        recipientId,
+        task.tarea_piscina_id,
+        3 // horas - coincide con el cron
+      );
+      
+      if (recentlyNotified) {
+        console.log(`Skipping: recently notified ${recipientId} for task ${task.tarea_piscina_id}`);
+        notificationsSkipped++;
+        continue;
+      }
+      
       try {
         const response = await fetch(notifyUrl, {
           method: 'POST',
@@ -124,78 +256,32 @@ async function checkOverdueTasks(): Promise<WorkerResult> {
           },
           body: JSON.stringify({
             template_code: 'task_overdue',
-            recipient_id: pileteroId,
+            recipient_id: recipientId,
             variables: {
-              task_name: `${pileteroTasks.length} tareas`,
-              pool_name: 'varias piscinas',
-              days_overdue: Math.max(...pileteroTasks.map(t => t.dias_atraso)).toString(),
+              task_name: task.tarea_nombre,
+              pool_name: task.piscina_nombre,
+              client_name: task.cuenta_nombre,
+              days_overdue: task.dias_atraso.toString(),
+              frequency: task.tipo_frecuencia,
             },
-            priority: 'high',
-            channels: ['inapp', 'whatsapp'],
+            priority: getPriorityFromDays(task.dias_atraso),
+            channels: regla.canales,
             source: 'worker:check_overdue_tasks',
-            source_ref: `batch:${pileteroTasks.map(t => t.tarea_piscina_id).join(',')}`,
+            source_ref: `tarea_piscina:${task.tarea_piscina_id}`,
+            action_url: `/piscinas/${task.piscina_id}/reportar`,
           }),
         });
         
         if (response.ok) {
           notificationsSent++;
+          console.log(`✓ Notified ${recipientId} for task ${task.tarea_piscina_id} via ${regla.canales.join(',')}`);
         } else {
           const errorText = await response.text();
-          errors.push(`Failed to notify ${pileteroId}: ${errorText}`);
+          errors.push(`Failed to notify ${recipientId} for task ${task.tarea_piscina_id}: ${errorText}`);
         }
       } catch (err) {
-        errors.push(`Error notifying ${pileteroId}: ${err}`);
-      }
-    } else {
-      // Pocas tareas: enviar una notificación por cada una
-      for (const task of pileteroTasks) {
-        // Verificar que no hayamos enviado esta misma notificación recientemente
-        // (evitar spam si el worker corre múltiples veces)
-        const { data: recentNotif } = await supabase
-          .from('notifications.notifications')
-          .select('id')
-          .eq('recipient_id', pileteroId)
-          .eq('source_ref', `tarea_piscina:${task.tarea_piscina_id}`)
-          .gte('created_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
-          .limit(1);
-        
-        if (recentNotif && recentNotif.length > 0) {
-          console.log(`Skipping duplicate notification for task ${task.tarea_piscina_id}`);
-          continue;
-        }
-        
-        try {
-          const response = await fetch(notifyUrl, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${serviceKey}`,
-            },
-            body: JSON.stringify({
-              template_code: 'task_overdue',
-              recipient_id: pileteroId,
-              variables: {
-                task_name: task.tarea_nombre,
-                pool_name: `${task.piscina_nombre} (${task.cuenta_nombre})`,
-                days_overdue: task.dias_atraso.toString(),
-              },
-              priority: task.dias_atraso >= 3 ? 'critical' : 'high',
-              channels: ['inapp', 'whatsapp'],
-              source: 'worker:check_overdue_tasks',
-              source_ref: `tarea_piscina:${task.tarea_piscina_id}`,
-              action_url: `/piscinas/${task.piscina_id}/reportar`,
-            }),
-          });
-          
-          if (response.ok) {
-            notificationsSent++;
-          } else {
-            const errorText = await response.text();
-            errors.push(`Failed for task ${task.tarea_piscina_id}: ${errorText}`);
-          }
-        } catch (err) {
-          errors.push(`Error for task ${task.tarea_piscina_id}: ${err}`);
-        }
+        const errorMsg = err instanceof Error ? err.message : String(err);
+        errors.push(`Error notifying ${recipientId} for task ${task.tarea_piscina_id}: ${errorMsg}`);
       }
     }
   }
@@ -204,6 +290,7 @@ async function checkOverdueTasks(): Promise<WorkerResult> {
     success: errors.length === 0,
     tasks_found: tasks.length,
     notifications_sent: notificationsSent,
+    notifications_skipped: notificationsSkipped,
     errors,
   };
 }
@@ -227,18 +314,24 @@ Deno.serve(async (req: Request) => {
   }
   
   try {
-    console.log('Starting check-overdue-tasks worker...');
+    console.log('=== CHECK OVERDUE TASKS WORKER ===');
+    console.log(`Started at: ${new Date().toISOString()}`);
     const startTime = Date.now();
     
     const result = await checkOverdueTasks();
     
     const duration = Date.now() - startTime;
-    console.log(`Worker completed in ${duration}ms:`, result);
+    console.log(`Worker completed in ${duration}ms`);
+    console.log(`Tasks: ${result.tasks_found}, Sent: ${result.notifications_sent}, Skipped: ${result.notifications_skipped}`);
+    
+    if (result.errors.length > 0) {
+      console.warn('Errors:', result.errors);
+    }
     
     return new Response(
       JSON.stringify({ ...result, duration_ms: duration }),
       { 
-        status: result.success ? 200 : 207, // 207 Multi-Status if partial success
+        status: result.success ? 200 : 207,
         headers: { ...corsHeaders, "Content-Type": "application/json" } 
       }
     );

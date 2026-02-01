@@ -1,70 +1,32 @@
 /**
- * GESTOR PRINCIPAL DE NOTIFICACIONES
+ * GESTOR PRINCIPAL DE NOTIFICACIONES (MODULAR)
  * 
  * Recibe notificaciones y las distribuye a los canales configurados.
  * 
  * Endpoints:
- *   POST /notify - Enviar notificación
+ *   POST /notify - Enviar notificación directa
  *   POST /notify/batch - Enviar múltiples notificaciones
- *   POST /notify/template - Enviar usando template
+ *   POST /notify/template - Enviar usando template predefinido
  * 
- * Esta función es el punto de entrada único para todas las notificaciones.
- * Los workers (como check-overdue-tasks) llaman aquí, no a los canales directamente.
+ * Arquitectura:
+ *   - Este archivo solo orquesta el flujo
+ *   - Cada canal tiene su propio módulo en ./channels/
+ *   - Los canales implementan la interfaz Sendable
  */
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, SupabaseClient } from "jsr:@supabase/supabase-js@2";
 
-// ============================================================================
-// TYPES
-// ============================================================================
+import {
+  Channel,
+  ChannelResult,
+  NotificationPayload,
+  TemplatePayload,
+  BatchPayload,
+  NotifyResponse,
+} from "../_shared/notification-types.ts";
 
-type Priority = 'low' | 'normal' | 'high' | 'critical';
-type Channel = 'inapp' | 'push' | 'email' | 'whatsapp' | 'sms';
-type DeliveryStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'failed' | 'skipped';
-
-interface NotificationPayload {
-  recipient_id: string;
-  title: string;
-  body: string;
-  priority?: Priority;
-  channels?: Channel[];
-  category?: string;
-  action_url?: string;
-  data?: Record<string, unknown>;
-  source?: string;
-  source_ref?: string;
-}
-
-interface TemplatePayload {
-  template_code: string;
-  recipient_id: string;
-  variables?: Record<string, string>;
-  channels?: Channel[];
-  priority?: Priority;
-  source?: string;
-  source_ref?: string;
-  action_url?: string;
-}
-
-interface BatchPayload {
-  notifications: NotificationPayload[];
-}
-
-interface ChannelResult {
-  channel: Channel;
-  status: DeliveryStatus;
-  provider_id?: string;
-  error?: string;
-}
-
-interface NotifyResponse {
-  success: boolean;
-  notification_id?: number;
-  notification_ids?: number[];
-  channel_results?: ChannelResult[];
-  error?: string;
-}
+import { getHandler, isValidChannel } from "./channels/index.ts";
 
 // ============================================================================
 // CORS
@@ -73,109 +35,6 @@ interface NotifyResponse {
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
-
-// ============================================================================
-// CHANNEL HANDLERS
-// ============================================================================
-
-/**
- * Handlers para cada canal. Cada uno sabe cómo enviar por su medio.
- * En producción, estos llamarían a APIs externas (Twilio, SendGrid, Firebase, etc.)
- */
-
-async function sendInApp(
-  _supabase: SupabaseClient,
-  notificationId: number,
-  _payload: NotificationPayload
-): Promise<ChannelResult> {
-  // InApp es especial: la notificación ya está en la DB, solo marcamos como enviada
-  // El cliente la lee con notifications.get_unread()
-  return {
-    channel: 'inapp',
-    status: 'sent',
-    provider_id: `inapp_${notificationId}`,
-  };
-}
-
-async function sendPush(
-  _supabase: SupabaseClient,
-  _notificationId: number,
-  payload: NotificationPayload
-): Promise<ChannelResult> {
-  // TODO: Implementar con Firebase Cloud Messaging
-  // Por ahora simulamos éxito
-  console.log(`[PUSH] Would send to ${payload.recipient_id}: ${payload.title}`);
-  
-  // En producción:
-  // const fcmToken = await getUserPushToken(supabase, payload.recipient_id);
-  // if (!fcmToken) return { channel: 'push', status: 'skipped' };
-  // const response = await sendToFCM(fcmToken, payload);
-  
-  return {
-    channel: 'push',
-    status: 'skipped', // Skipped hasta implementar
-  };
-}
-
-async function sendEmail(
-  _supabase: SupabaseClient,
-  _notificationId: number,
-  payload: NotificationPayload
-): Promise<ChannelResult> {
-  // TODO: Implementar con SendGrid/Resend/etc
-  console.log(`[EMAIL] Would send to ${payload.recipient_id}: ${payload.title}`);
-  
-  // En producción:
-  // const email = await getUserEmail(supabase, payload.recipient_id);
-  // if (!email) return { channel: 'email', status: 'skipped' };
-  // const response = await sendWithSendGrid(email, payload);
-  
-  return {
-    channel: 'email',
-    status: 'skipped', // Skipped hasta implementar
-  };
-}
-
-async function sendWhatsApp(
-  _supabase: SupabaseClient,
-  _notificationId: number,
-  payload: NotificationPayload
-): Promise<ChannelResult> {
-  // TODO: Implementar con WhatsApp Business API / Twilio
-  console.log(`[WHATSAPP] Would send to ${payload.recipient_id}: ${payload.title}`);
-  
-  // En producción:
-  // const phone = await getUserWhatsAppNumber(supabase, payload.recipient_id);
-  // if (!phone) return { channel: 'whatsapp', status: 'skipped' };
-  // const response = await sendWithTwilio(phone, payload);
-  
-  return {
-    channel: 'whatsapp',
-    status: 'skipped', // Skipped hasta implementar
-  };
-}
-
-async function sendSMS(
-  _supabase: SupabaseClient,
-  _notificationId: number,
-  payload: NotificationPayload
-): Promise<ChannelResult> {
-  // TODO: Implementar con Twilio SMS
-  console.log(`[SMS] Would send to ${payload.recipient_id}: ${payload.title}`);
-  
-  return {
-    channel: 'sms',
-    status: 'skipped',
-  };
-}
-
-const channelHandlers: Record<Channel, typeof sendInApp> = {
-  inapp: sendInApp,
-  push: sendPush,
-  email: sendEmail,
-  whatsapp: sendWhatsApp,
-  sms: sendSMS,
 };
 
 // ============================================================================
@@ -193,7 +52,8 @@ async function createAndSendNotification(
   
   // 1. Insertar notificación en la DB
   const { data: notification, error: insertError } = await supabase
-    .from('notifications.notifications')
+    .schema('notifications')
+    .from('notifications')
     .insert({
       recipient_id: payload.recipient_id,
       title: payload.title,
@@ -218,57 +78,20 @@ async function createAndSendNotification(
   
   const notificationId = notification.id;
   
-  // 2. Distribuir a cada canal
-  const channelResults: ChannelResult[] = [];
-  let successCount = 0;
-  let failCount = 0;
+  // 2. Distribuir a cada canal usando los handlers modulares
+  const channelResults = await sendToChannels(
+    supabase,
+    notificationId,
+    payload,
+    channels
+  );
   
-  for (const channel of channels) {
-    const handler = channelHandlers[channel];
-    if (!handler) {
-      channelResults.push({ channel, status: 'failed', error: 'Unknown channel' });
-      failCount++;
-      continue;
-    }
-    
-    try {
-      const result = await handler(supabase, notificationId, payload);
-      channelResults.push(result);
-      
-      // Registrar delivery
-      await supabase.from('notifications.notification_deliveries').insert({
-        notification_id: notificationId,
-        channel: channel,
-        status: result.status,
-        provider_id: result.provider_id,
-        last_error: result.error,
-        attempts: 1,
-        sent_at: result.status === 'sent' || result.status === 'delivered' 
-          ? new Date().toISOString() 
-          : null,
-      });
-      
-      if (result.status === 'sent' || result.status === 'delivered') {
-        successCount++;
-      } else if (result.status === 'failed') {
-        failCount++;
-      }
-    } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : 'Unknown error';
-      channelResults.push({ channel, status: 'failed', error: errorMsg });
-      failCount++;
-      
-      await supabase.from('notifications.notification_deliveries').insert({
-        notification_id: notificationId,
-        channel: channel,
-        status: 'failed',
-        last_error: errorMsg,
-        attempts: 1,
-      });
-    }
-  }
+  // 3. Calcular estado final
+  const successCount = channelResults.filter(r => 
+    r.status === 'sent' || r.status === 'delivered'
+  ).length;
+  const failCount = channelResults.filter(r => r.status === 'failed').length;
   
-  // 3. Actualizar estado final de la notificación
   let finalStatus: string;
   if (failCount === 0 && successCount > 0) {
     finalStatus = 'sent';
@@ -278,8 +101,10 @@ async function createAndSendNotification(
     finalStatus = 'failed';
   }
   
+  // 4. Actualizar estado de la notificación
   await supabase
-    .from('notifications.notifications')
+    .schema('notifications')
+    .from('notifications')
     .update({
       status: finalStatus,
       completed_at: new Date().toISOString(),
@@ -294,13 +119,90 @@ async function createAndSendNotification(
 }
 
 /**
+ * Envía a todos los canales especificados usando los handlers modulares.
+ */
+async function sendToChannels(
+  supabase: SupabaseClient,
+  notificationId: number,
+  payload: NotificationPayload,
+  channels: Channel[]
+): Promise<ChannelResult[]> {
+  const results: ChannelResult[] = [];
+  
+  for (const channel of channels) {
+    // Obtener el handler del registro
+    const handler = getHandler(channel);
+    
+    if (!handler) {
+      const result: ChannelResult = {
+        channel,
+        status: 'failed',
+        error: `Unknown channel: ${channel}`,
+      };
+      results.push(result);
+      await recordDelivery(supabase, notificationId, result);
+      continue;
+    }
+    
+    try {
+      // Llamar al método send() del handler
+      const result = await handler.send(supabase, notificationId, payload);
+      results.push(result);
+      
+      // Registrar el intento de delivery
+      await recordDelivery(supabase, notificationId, result);
+      
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : 'Unknown error';
+      const result: ChannelResult = {
+        channel,
+        status: 'failed',
+        error: errorMsg,
+      };
+      results.push(result);
+      await recordDelivery(supabase, notificationId, result);
+    }
+  }
+  
+  return results;
+}
+
+/**
+ * Registra el resultado de un delivery en la tabla de tracking.
+ */
+async function recordDelivery(
+  supabase: SupabaseClient,
+  notificationId: number,
+  result: ChannelResult
+): Promise<void> {
+  try {
+    await supabase
+      .schema('notifications')
+      .from('notification_deliveries')
+      .insert({
+        notification_id: notificationId,
+        channel: result.channel,
+        status: result.status,
+        provider_id: result.provider_id,
+        last_error: result.error,
+        attempts: 1,
+        sent_at: result.status === 'sent' || result.status === 'delivered'
+          ? new Date().toISOString()
+          : null,
+      });
+  } catch (err) {
+    console.error(`Failed to record delivery for ${result.channel}:`, err);
+  }
+}
+
+/**
  * Envía notificación usando un template predefinido.
  */
 async function sendFromTemplate(
   supabase: SupabaseClient,
   payload: TemplatePayload
 ): Promise<NotifyResponse> {
-  // Usar la función SQL que ya hace el reemplazo de variables
+  // Usar la función SQL que hace el reemplazo de variables
   const { data, error } = await supabase.rpc('notifications.create_from_template', {
     p_template_code: payload.template_code,
     p_recipient_id: payload.recipient_id,
@@ -319,9 +221,10 @@ async function sendFromTemplate(
   
   const notificationId = data as number;
   
-  // Obtener la notificación creada para distribuir
+  // Obtener la notificación creada
   const { data: notification, error: fetchError } = await supabase
-    .from('notifications.notifications')
+    .schema('notifications')
+    .from('notifications')
     .select('*')
     .eq('id', notificationId)
     .single();
@@ -330,60 +233,46 @@ async function sendFromTemplate(
     return { success: false, error: 'Failed to fetch created notification' };
   }
   
-  // Actualizar a processing
+  // Marcar como processing
   await supabase
-    .from('notifications.notifications')
+    .schema('notifications')
+    .from('notifications')
     .update({ status: 'processing', processed_at: new Date().toISOString() })
     .eq('id', notificationId);
   
   // Distribuir a canales
   const channels = notification.channels as Channel[];
-  const channelResults: ChannelResult[] = [];
-  let successCount = 0;
-  let failCount = 0;
+  const notificationPayload: NotificationPayload = {
+    recipient_id: notification.recipient_id,
+    title: notification.title,
+    body: notification.body,
+    priority: notification.priority,
+    channels: channels,
+    category: notification.category,
+    action_url: notification.action_url,
+    data: notification.data,
+  };
   
-  for (const channel of channels) {
-    const handler = channelHandlers[channel];
-    if (!handler) continue;
-    
-    try {
-      const result = await handler(supabase, notificationId, {
-        recipient_id: notification.recipient_id,
-        title: notification.title,
-        body: notification.body,
-        priority: notification.priority,
-        channels: channels,
-        category: notification.category,
-        action_url: notification.action_url,
-        data: notification.data,
-      });
-      
-      channelResults.push(result);
-      
-      await supabase.from('notifications.notification_deliveries').insert({
-        notification_id: notificationId,
-        channel: channel,
-        status: result.status,
-        provider_id: result.provider_id,
-        last_error: result.error,
-        attempts: 1,
-        sent_at: result.status === 'sent' ? new Date().toISOString() : null,
-      });
-      
-      if (result.status === 'sent' || result.status === 'delivered') successCount++;
-      else if (result.status === 'failed') failCount++;
-    } catch (err) {
-      failCount++;
-    }
-  }
+  const channelResults = await sendToChannels(
+    supabase,
+    notificationId,
+    notificationPayload,
+    channels
+  );
   
-  // Actualizar estado final
-  const finalStatus = failCount === 0 && successCount > 0 ? 'sent' 
-    : successCount > 0 ? 'partial' 
+  // Calcular y actualizar estado final
+  const successCount = channelResults.filter(r => 
+    r.status === 'sent' || r.status === 'delivered'
+  ).length;
+  const failCount = channelResults.filter(r => r.status === 'failed').length;
+  
+  const finalStatus = failCount === 0 && successCount > 0 ? 'sent'
+    : successCount > 0 ? 'partial'
     : 'failed';
   
   await supabase
-    .from('notifications.notifications')
+    .schema('notifications')
+    .from('notifications')
     .update({ status: finalStatus, completed_at: new Date().toISOString() })
     .eq('id', notificationId);
   
@@ -401,23 +290,105 @@ async function sendBatch(
   supabase: SupabaseClient,
   payload: BatchPayload
 ): Promise<NotifyResponse> {
-  const results: number[] = [];
+  const notificationIds: number[] = [];
   const errors: string[] = [];
   
-  for (const notif of payload.notifications) {
-    const result = await createAndSendNotification(supabase, notif);
-    if (result.success && result.notification_id) {
-      results.push(result.notification_id);
-    } else {
-      errors.push(result.error || 'Unknown error');
+  for (const notification of payload.notifications) {
+    const result = await createAndSendNotification(supabase, notification);
+    
+    if (result.notification_id) {
+      notificationIds.push(result.notification_id);
+    }
+    if (!result.success && result.error) {
+      errors.push(result.error);
     }
   }
   
   return {
-    success: results.length > 0,
-    notification_ids: results,
+    success: notificationIds.length > 0,
+    notification_ids: notificationIds,
     error: errors.length > 0 ? errors.join('; ') : undefined,
   };
+}
+
+// ============================================================================
+// REQUEST HANDLERS
+// ============================================================================
+
+async function handleNotify(supabase: SupabaseClient, body: unknown): Promise<Response> {
+  const payload = body as NotificationPayload;
+  
+  // Validación básica
+  if (!payload.recipient_id || !payload.title || !payload.body) {
+    return new Response(
+      JSON.stringify({ success: false, error: 'Missing required fields: recipient_id, title, body' }),
+      { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+  
+  // Validar canales si se especifican
+  if (payload.channels) {
+    for (const channel of payload.channels) {
+      if (!isValidChannel(channel)) {
+        return new Response(
+          JSON.stringify({ success: false, error: `Invalid channel: ${channel}` }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+  }
+  
+  const result = await createAndSendNotification(supabase, payload);
+  
+  return new Response(
+    JSON.stringify(result),
+    { 
+      status: result.success ? 200 : 500, 
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
+    }
+  );
+}
+
+async function handleTemplate(supabase: SupabaseClient, body: unknown): Promise<Response> {
+  const payload = body as TemplatePayload;
+  
+  if (!payload.template_code || !payload.recipient_id) {
+    return new Response(
+      JSON.stringify({ success: false, error: 'Missing required fields: template_code, recipient_id' }),
+      { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+  
+  const result = await sendFromTemplate(supabase, payload);
+  
+  return new Response(
+    JSON.stringify(result),
+    { 
+      status: result.success ? 200 : 500, 
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
+    }
+  );
+}
+
+async function handleBatch(supabase: SupabaseClient, body: unknown): Promise<Response> {
+  const payload = body as BatchPayload;
+  
+  if (!payload.notifications || !Array.isArray(payload.notifications)) {
+    return new Response(
+      JSON.stringify({ success: false, error: 'Missing notifications array' }),
+      { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+  
+  const result = await sendBatch(supabase, payload);
+  
+  return new Response(
+    JSON.stringify(result),
+    { 
+      status: result.success ? 200 : 207, // 207 Multi-Status if partial
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
+    }
+  );
 }
 
 // ============================================================================
@@ -426,65 +397,64 @@ async function sendBatch(
 
 Deno.serve(async (req: Request) => {
   // CORS preflight
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
   }
   
-  try {
-    // Verificar método
-    if (req.method !== "POST") {
-      return new Response(
-        JSON.stringify({ success: false, error: "Method not allowed" }),
-        { status: 405, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-    
-    // Crear cliente Supabase con service role para acceso completo
-    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const supabase = createClient(supabaseUrl, serviceKey);
-    
-    // Obtener path del URL
-    const url = new URL(req.url);
-    const path = url.pathname.split('/').pop();
-    
-    // Parsear body
-    const body = await req.json();
-    
-    let response: NotifyResponse;
-    
-    switch (path) {
-      case 'template':
-        // POST /notify/template
-        response = await sendFromTemplate(supabase, body as TemplatePayload);
-        break;
-        
-      case 'batch':
-        // POST /notify/batch
-        response = await sendBatch(supabase, body as BatchPayload);
-        break;
-        
-      default:
-        // POST /notify (default)
-        response = await createAndSendNotification(supabase, body as NotificationPayload);
-    }
-    
+  // Solo POST
+  if (req.method !== 'POST') {
     return new Response(
-      JSON.stringify(response),
-      { 
-        status: response.success ? 200 : 400, 
-        headers: { ...corsHeaders, "Content-Type": "application/json" } 
-      }
+      JSON.stringify({ success: false, error: 'Method not allowed' }),
+      { status: 405, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
-    
+  }
+  
+  // Inicializar Supabase
+  const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const supabase = createClient(supabaseUrl, serviceKey);
+  
+  // Parse body
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return new Response(
+      JSON.stringify({ success: false, error: 'Invalid JSON body' }),
+      { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+  
+  // Router basado en path
+  const url = new URL(req.url);
+  const path = url.pathname.split('/').pop() || '';
+  
+  try {
+    switch (path) {
+      case 'notify':
+      case '':
+        return await handleNotify(supabase, body);
+      
+      case 'template':
+        return await handleTemplate(supabase, body);
+      
+      case 'batch':
+        return await handleBatch(supabase, body);
+      
+      default:
+        return new Response(
+          JSON.stringify({ success: false, error: `Unknown endpoint: ${path}` }),
+          { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+    }
   } catch (error) {
-    console.error("Error in notify function:", error);
+    console.error('Handler error:', error);
     return new Response(
       JSON.stringify({ 
         success: false, 
-        error: error instanceof Error ? error.message : "Internal error" 
+        error: error instanceof Error ? error.message : 'Internal error' 
       }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
 });

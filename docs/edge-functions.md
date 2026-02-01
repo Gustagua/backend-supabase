@@ -1,147 +1,378 @@
 # Edge Functions
 
-Guía para desarrollo de Supabase Edge Functions.
+Documentación de las Supabase Edge Functions del proyecto Gustagua.
 
-## Estructura
+## Estructura Actual
 
 ```
 supabase/functions/
-├── _shared/           # Código compartido entre funciones
-│   ├── cors.ts
-│   └── supabase-client.ts
-├── hello/
+├── _shared/                      # Código compartido
+│   ├── notification-types.ts     # Tipos para notificaciones
+│   └── sendable.ts               # Interfaz Sendable para canales
+│
+├── notify/                       # Gestor principal de notificaciones
+│   ├── index.ts                  # Orquestador
+│   └── channels/                 # Handlers por canal
+│       ├── index.ts              # Registro de handlers
+│       ├── inapp.ts              # InApp (DB)
+│       ├── push.ts               # Push (FCM)
+│       ├── email.ts              # Email (SendGrid/Resend)
+│       ├── whatsapp.ts           # WhatsApp (Twilio)
+│       └── sms.ts                # SMS (Twilio)
+│
+├── notifications-inbox/          # API para leer notificaciones
 │   └── index.ts
-└── main/
+│
+├── check-overdue-tasks/          # Worker cron tareas atrasadas
+│   └── index.ts
+│
+├── test-notifications/           # Tests del sistema (NO PRODUCCIÓN)
+│   └── index.ts
+│
+└── submit-reporte/               # Procesamiento de reportes
     └── index.ts
 ```
 
-## Crear Nueva Función
+---
 
-```bash
-# Con Supabase CLI
-supabase functions new nombre-funcion
+## 📬 notify
 
-# Estructura generada
-supabase/functions/nombre-funcion/
-└── index.ts
+**Gestor principal de notificaciones multicanal.**
+
+### Endpoints
+
+| Método | Path | Descripción |
+|--------|------|-------------|
+| POST | `/notify` | Enviar notificación directa |
+| POST | `/notify/template` | Enviar usando template |
+| POST | `/notify/batch` | Enviar múltiples notificaciones |
+
+### Payload: Notificación Directa
+
+```json
+POST /functions/v1/notify
+{
+  "recipient_id": "uuid",
+  "title": "Título de la notificación",
+  "body": "Cuerpo del mensaje",
+  "priority": "normal",           // low|normal|high|critical
+  "channels": ["inapp", "push"],  // Canales a usar
+  "category": "task_overdue",     // Para filtrado
+  "action_url": "/piscinas/123",  // Deep link
+  "data": { "extra": "data" },    // Datos adicionales
+  "source": "worker:cron",        // Origen
+  "source_ref": "tarea:456"       // Referencia
+}
 ```
 
-## Anatomía de una Function
+### Payload: Template
+
+```json
+POST /functions/v1/notify/template
+{
+  "template_code": "task_overdue",
+  "recipient_id": "uuid",
+  "variables": {
+    "task_name": "Limpieza skimmers",
+    "pool_name": "Piscina Principal"
+  },
+  "channels": ["inapp", "whatsapp"],  // Override canales del template
+  "priority": "high"
+}
+```
+
+### Respuesta
+
+```json
+{
+  "success": true,
+  "notification_id": 123,
+  "channel_results": [
+    { "channel": "inapp", "status": "sent" },
+    { "channel": "push", "status": "sent", "provider_id": "fcm:abc123" }
+  ]
+}
+```
+
+### Arquitectura Modular
+
+Cada canal implementa la interfaz `Sendable`:
 
 ```typescript
-// supabase/functions/ejemplo/index.ts
-import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+interface Sendable {
+  send(supabase, notificationId, payload): Promise<ChannelResult>
+  isConfiguredFor(payload): boolean
 }
-
-serve(async (req) => {
-  // Handle CORS preflight
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders })
-  }
-
-  try {
-    // Crear cliente Supabase con token del usuario
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_ANON_KEY') ?? '',
-      {
-        global: {
-          headers: { Authorization: req.headers.get('Authorization')! },
-        },
-      }
-    )
-
-    // Tu lógica aquí
-    const { data, error } = await supabase
-      .from('tabla')
-      .select('*')
-
-    if (error) throw error
-
-    return new Response(
-      JSON.stringify(data),
-      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    )
-  } catch (error) {
-    return new Response(
-      JSON.stringify({ error: error.message }),
-      { 
-        status: 400,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-      }
-    )
-  }
-})
 ```
 
-## Testing Local
+Agregar nuevo canal:
+1. Crear `channels/nuevo.ts` implementando `Sendable`
+2. Registrar en `channels/index.ts`
+3. El orquestador lo usará automáticamente
+
+### Variables de Entorno
+
+| Variable | Canal | Descripción |
+|----------|-------|-------------|
+| `FCM_SERVER_KEY` | push | Firebase Cloud Messaging |
+| `SENDGRID_API_KEY` | email | SendGrid |
+| `RESEND_API_KEY` | email | Resend (alternativa) |
+| `TWILIO_ACCOUNT_SID` | whatsapp/sms | Twilio |
+| `TWILIO_AUTH_TOKEN` | whatsapp/sms | Twilio |
+| `TWILIO_WHATSAPP_FROM` | whatsapp | Número WhatsApp |
+| `TWILIO_SMS_FROM` | sms | Número SMS |
+
+---
+
+## 📥 notifications-inbox
+
+**API para que usuarios lean sus notificaciones inapp.**
+
+Requiere autenticación con JWT del usuario (no service key).
+
+### Endpoints
+
+| Método | Path | Descripción |
+|--------|------|-------------|
+| GET | `/notifications-inbox` | Listar notificaciones |
+| GET | `/notifications-inbox/unread` | Contar no leídas |
+| POST | `/notifications-inbox/read` | Marcar como leída(s) |
+| POST | `/notifications-inbox/read-all` | Marcar todas como leídas |
+| DELETE | `/notifications-inbox/:id` | Eliminar notificación |
+
+### Query Parameters (GET)
+
+| Param | Tipo | Descripción |
+|-------|------|-------------|
+| `limit` | int | Máximo 100, default 20 |
+| `offset` | int | Paginación |
+| `unread_only` | bool | Solo no leídas |
+| `category` | string | Filtrar por categoría |
+
+### Ejemplo: Listar
 
 ```bash
-# Levantar Supabase local (si no está)
+GET /functions/v1/notifications-inbox?limit=20&unread_only=true
+Authorization: Bearer <user_jwt>
+```
+
+```json
+{
+  "success": true,
+  "notifications": [
+    {
+      "id": 123,
+      "title": "Tarea atrasada",
+      "body": "Limpieza skimmers en Piscina Principal...",
+      "priority": "high",
+      "category": "task_overdue",
+      "action_url": "/piscinas/456/reportar",
+      "read_at": null,
+      "created_at": "2026-02-01T10:00:00Z"
+    }
+  ],
+  "unread_count": 5,
+  "total": 42
+}
+```
+
+### Ejemplo: Marcar leídas
+
+```bash
+POST /functions/v1/notifications-inbox/read
+Authorization: Bearer <user_jwt>
+{ "ids": [123, 124, 125] }
+```
+
+---
+
+## ⏰ check-overdue-tasks
+
+**Worker cron que detecta tareas atrasadas y envía notificaciones.**
+
+### Configuración Cron
+
+```sql
+-- En pg_cron (Supabase dashboard > Database > Extensions > pg_cron)
+SELECT cron.schedule(
+  'check-overdue-tasks',
+  '0 */3 * * *',  -- Cada 3 horas
+  $$SELECT net.http_post(
+    url := 'https://your-project.supabase.co/functions/v1/check-overdue-tasks',
+    headers := '{"Authorization": "Bearer YOUR_SERVICE_KEY"}'::jsonb
+  )$$
+);
+```
+
+### Lógica de Escalamiento
+
+Cada `tareas_piscina` tiene un campo `notificacion_config`:
+
+```json
+{
+  "enabled": true,
+  "reglas": [
+    {
+      "dias_atraso_min": 1,
+      "dias_atraso_max": 2,
+      "destinatarios": ["piletero"],
+      "canales": ["inapp"]
+    },
+    {
+      "dias_atraso_min": 3,
+      "dias_atraso_max": 6,
+      "destinatarios": ["piletero", "supervisor"],
+      "canales": ["inapp", "whatsapp"]
+    },
+    {
+      "dias_atraso_min": 7,
+      "dias_atraso_max": null,
+      "destinatarios": ["piletero", "supervisor", "admin"],
+      "canales": ["inapp", "whatsapp", "email"]
+    }
+  ]
+}
+```
+
+**Destinatarios:**
+- `piletero`: Pileteros asignados a la cuenta
+- `supervisor`: Supervisores asignados a la cuenta
+- `admin`: Administradores del sistema
+
+### Invocación Manual
+
+```bash
+GET /functions/v1/check-overdue-tasks
+Authorization: Bearer <service_key>
+```
+
+### Respuesta
+
+```json
+{
+  "success": true,
+  "tasks_found": 15,
+  "notifications_sent": 12,
+  "notifications_skipped": 3,
+  "duration_ms": 1234,
+  "errors": []
+}
+```
+
+---
+
+## 🧪 test-notifications
+
+**Edge Function dedicada para testing. NO DEPLOYAR EN PRODUCCIÓN.**
+
+### Endpoints
+
+| Método | Path | Descripción |
+|--------|------|-------------|
+| GET | `/test-notifications/status` | Verificar configuración |
+| POST | `/test-notifications/notify` | Test envío directo |
+| POST | `/test-notifications/overdue` | Simular tarea atrasada |
+| POST | `/test-notifications/escalation` | Test todos los niveles |
+
+### Test de Status
+
+```bash
+GET /functions/v1/test-notifications/status
+```
+
+Verifica:
+- Conexión a Supabase
+- Usuario de prueba disponible
+- Templates configurados
+- Variables de entorno
+- Servicios externos
+
+### Test de Escalamiento
+
+```bash
+POST /functions/v1/test-notifications/escalation
+{ "recipient_id": "uuid" }  # Opcional, usa debug@debug.com
+```
+
+Envía 3 notificaciones simulando 1, 3 y 7 días de atraso para verificar que las reglas de escalamiento funcionan.
+
+---
+
+## 📝 submit-reporte
+
+**Procesa reportes de piletería enviados desde la app móvil.**
+
+### Estado: 🚧 TODO
+
+- [ ] Validación de datos
+- [ ] Procesamiento de imágenes
+- [ ] Actualización de última ejecución de tareas
+- [ ] Notificación a supervisores (opcional)
+
+---
+
+## Desarrollo Local
+
+### Levantar funciones
+
+```bash
+# Terminal 1: Supabase local
 cd docker && docker compose up -d
 
-# Servir funciones localmente
-supabase functions serve
-
-# O una función específica
-supabase functions serve nombre-funcion
+# Terminal 2: Servir funciones
+supabase functions serve --env-file .env.local
 ```
 
-## Invocar desde Flutter
+### Probar endpoint
 
-```dart
-final response = await supabase.functions.invoke(
-  'nombre-funcion',
-  body: {'param': 'value'},
-);
+```bash
+# Con curl
+curl -X POST http://localhost:54321/functions/v1/notify \
+  -H "Authorization: Bearer <service_key>" \
+  -H "Content-Type: application/json" \
+  -d '{"recipient_id": "...", "title": "Test", "body": "Mensaje"}'
 
-if (response.error != null) {
-  throw response.error!;
-}
-
-final data = response.data;
+# Con httpie
+http POST localhost:54321/functions/v1/notify \
+  Authorization:"Bearer <key>" \
+  recipient_id=uuid title=Test body=Mensaje
 ```
+
+### Logs
+
+```bash
+# Ver logs en tiempo real
+supabase functions logs notify --follow
+```
+
+---
 
 ## Variables de Entorno
 
-### Disponibles automáticamente
-- `SUPABASE_URL`
-- `SUPABASE_ANON_KEY`
-- `SUPABASE_SERVICE_ROLE_KEY`
+Crear `.env.local` para desarrollo:
 
-### Agregar custom
 ```bash
-# .env.local para desarrollo
-echo "MI_VARIABLE=valor" >> supabase/.env.local
+# Requeridas (auto-inyectadas por Supabase)
+SUPABASE_URL=http://localhost:54321
+SUPABASE_ANON_KEY=...
+SUPABASE_SERVICE_ROLE_KEY=...
 
-# En producción (dashboard o CLI)
-supabase secrets set MI_VARIABLE=valor
+# Opcionales para canales externos
+FCM_SERVER_KEY=...
+SENDGRID_API_KEY=...
+TWILIO_ACCOUNT_SID=...
+TWILIO_AUTH_TOKEN=...
+TWILIO_WHATSAPP_FROM=whatsapp:+1234567890
+TWILIO_SMS_FROM=+1234567890
 ```
 
-## Casos de Uso Comunes
+---
 
-### Lógica de negocio compleja
-Cuando la lógica es demasiado compleja para RLS o triggers.
+## TODO
 
-### Integraciones externas
-Llamadas a APIs de terceros (pagos, notificaciones).
-
-### Procesamiento async
-Tareas que no deben bloquear la respuesta al cliente.
-
-### Agregaciones custom
-Queries complejas que no se pueden hacer eficientemente desde el cliente.
-
-## Best Practices
-
-1. **Siempre validar input** - No confiar en datos del cliente
-2. **Usar service_role con cuidado** - Bypassa RLS
-3. **Manejar errores** - Retornar mensajes útiles
-4. **Loggear** - `console.log()` aparece en logs de Supabase
-5. **CORS** - Siempre incluir headers CORS
-6. **Idempotencia** - Diseñar para retries seguros
+- [ ] `submit-reporte/index.ts` - Completar procesamiento de reportes
+- [ ] `cleanup-notifications/index.ts` - Worker para limpiar notificaciones antiguas
+- [ ] `sync-catalog/index.ts` - Delta sync para catálogos (GPG Mobile)
+- [ ] Templates de notificación en DB
+- [ ] Rate limiting por usuario
+- [ ] Retry queue para canales fallidos

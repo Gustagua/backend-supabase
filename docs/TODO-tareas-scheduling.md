@@ -81,53 +81,57 @@
 
 ---
 
-## Fase 4: Notificaciones 🔔
+## Fase 4: Notificaciones 🔔 ✅ BACKEND COMPLETADO
 
-### 4.1 Infraestructura de Notificaciones (factorizada)
-- [ ] **Crear** tabla `notifications.pending_notifications`
-  ```sql
-  CREATE TABLE notifications.pending_notifications (
-    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    tipo TEXT NOT NULL,           -- 'tarea_atrasada', 'reporte_observado', etc.
-    canal TEXT NOT NULL,          -- 'push', 'whatsapp', 'email'
-    destinatario_id UUID,         -- FK worker.profiles o clients.cuenta_usuarios
-    destinatario_info JSONB,      -- { "email": "...", "telefono": "..." }
-    payload JSONB NOT NULL,       -- Datos específicos del tipo
-    estado TEXT DEFAULT 'pending', -- 'pending', 'sent', 'failed', 'cancelled'
-    intentos INTEGER DEFAULT 0,
-    ultimo_intento_at TIMESTAMPTZ,
-    error_message TEXT,
-    created_at TIMESTAMPTZ DEFAULT NOW(),
-    scheduled_for TIMESTAMPTZ     -- NULL = enviar inmediatamente
-  );
-  ```
+> **Documentación**: [edge-functions.md](edge-functions.md) | [notifications-inapp.md](../apps/gpg-mobile/notifications-inapp.md)
 
-- [ ] **Crear** schema `notifications` si no existe
+### 4.1 Infraestructura de Notificaciones ✅
+- [x] **Schema `notifications`** creado con tablas:
+  - `notifications` - Cola central de notificaciones
+  - `notification_deliveries` - Tracking por canal
+  - `user_preferences` - Preferencias por usuario
+  - `templates` - Templates de mensajes predefinidos
+  - `task_notification_config` - Configuración de escalamiento por tarea
 
-### 4.2 Edge Function: Detector de Atrasos
-- [ ] **Crear** `supabase/functions/check-overdue-tasks/`
-  - Llama a `pileteria.get_tareas_atrasadas()`
-  - Agrupa por cuenta/supervisor
-  - Inserta en `notifications.pending_notifications`
-  - **No envía directamente** (solo encola)
+- [x] **Migración consolidada**: `20260201100003_notifications_complete.sql`
 
-- [ ] **Configurar** cron (cada 12h): `0 8,20 * * *`
+### 4.2 Edge Function: notify/ (Dispatcher Modular) ✅
+- [x] Arquitectura modular con **Sendable interface**
+- [x] Handlers por canal en `notify/channels/`:
+  - `inapp.ts` - Inserta en tabla notifications
+  - `push.ts` - Firebase Cloud Messaging (estructura lista)
+  - `email.ts` - SendGrid/Resend (estructura lista)
+  - `whatsapp.ts` - Twilio (estructura lista)
+  - `sms.ts` - Twilio (estructura lista)
+- [x] Endpoints: `/notify`, `/notify/template`, `/notify/batch`
 
-### 4.3 Edge Function: Dispatcher de Notificaciones
-- [ ] **Crear** `supabase/functions/dispatch-notifications/`
-  - Lee de `pending_notifications` WHERE estado = 'pending'
-  - Según `canal`:
-    - `push` → Firebase/Expo Push
-    - `whatsapp` → API WhatsApp Business
-    - `email` → Resend/SendGrid
-  - Actualiza estado a 'sent' o 'failed'
-  - Manejo de reintentos con backoff
+### 4.3 Edge Function: check-overdue-tasks/ ✅
+- [x] Llama a `pileteria.get_tareas_atrasadas()`
+- [x] Aplica reglas de escalamiento por días de atraso
+- [x] Determina destinatarios (piletero/supervisor/admin) y canales
+- [x] Evita spam con verificación de notificaciones recientes
+- [x] Cron configurado: cada 3 horas (`0 */3 * * *`)
 
-- [ ] **Configurar** cron (cada 5 min): `*/5 * * * *`
+### 4.4 Edge Function: notifications-inbox/ ✅
+- [x] API para leer notificaciones inapp del usuario
+- [x] Endpoints: `GET /`, `GET /unread`, `POST /read`, `POST /read-all`, `DELETE /:id`
+- [x] RLS: usuarios solo ven sus notificaciones
 
-### 4.4 Configuración de Canales por Usuario
-- [ ] **Evaluar** si se necesita tabla de preferencias de notificación
-  - Por ahora: supervisores reciben por email, pileteros por push
+### 4.5 Edge Function: test-notifications/ ✅
+- [x] Función dedicada para testing (separada de producción)
+- [x] Script PowerShell: `scripts/test-notifications.ps1`
+
+### 4.6 Pendiente: Integración GPG Mobile 📱
+- [ ] **Implementar notificaciones inapp en Flutter**
+  - Ver guía: [notifications-inapp.md](../apps/gpg-mobile/notifications-inapp.md)
+  - Crear `NotificationsRepository` y `NotificationsViewModel`
+  - Agregar badge en AppBar con contador de no leídas
+  - Crear drawer/bottom sheet de notificaciones
+
+- [ ] **Implementar push notifications**
+  - Configurar Firebase Cloud Messaging en el proyecto
+  - Guardar FCM token en `notifications.user_preferences`
+  - Handler para notificaciones en foreground/background
 
 ---
 
