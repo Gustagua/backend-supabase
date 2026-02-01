@@ -338,32 +338,33 @@ BEGIN
   LIMIT 1;
 
   IF v_piscina_id IS NOT NULL THEN
+    -- Actualizar tareas_piscina con frecuencias (nueva estructura unificada)
     -- Barrefondo diario
-    INSERT INTO pileteria.task_config (tarea_id, piscina_id, tipo_frecuencia, dias_semana, intervalo, prioridad, activo)
-    VALUES (v_tarea_barrefondo, v_piscina_id, 'diaria', NULL, 1, 1, true)
-    ON CONFLICT DO NOTHING;
+    UPDATE pileteria.tareas_piscina 
+    SET tipo_frecuencia = 'diaria', intervalo = 1, prioridad = 1, activo = true
+    WHERE tarea_id = v_tarea_barrefondo AND piscina_id = v_piscina_id;
     
     -- Skimmers diario
-    INSERT INTO pileteria.task_config (tarea_id, piscina_id, tipo_frecuencia, dias_semana, intervalo, prioridad, activo)
-    VALUES (v_tarea_skimmers, v_piscina_id, 'diaria', NULL, 1, 1, true)
-    ON CONFLICT DO NOTHING;
+    UPDATE pileteria.tareas_piscina 
+    SET tipo_frecuencia = 'diaria', intervalo = 1, prioridad = 1, activo = true
+    WHERE tarea_id = v_tarea_skimmers AND piscina_id = v_piscina_id;
     
     -- Bomba semanal (lunes y jueves)
-    INSERT INTO pileteria.task_config (tarea_id, piscina_id, tipo_frecuencia, dias_semana, intervalo, prioridad, activo)
-    VALUES (v_tarea_bomba, v_piscina_id, 'semanal', ARRAY[1, 4], 1, 2, true)
-    ON CONFLICT DO NOTHING;
+    UPDATE pileteria.tareas_piscina 
+    SET tipo_frecuencia = 'semanal', dias_semana = ARRAY[1, 4], intervalo = 1, prioridad = 2, activo = true
+    WHERE tarea_id = v_tarea_bomba AND piscina_id = v_piscina_id;
     
     -- Filtro bisemanal
-    INSERT INTO pileteria.task_config (tarea_id, piscina_id, tipo_frecuencia, dias_semana, intervalo, prioridad, activo)
-    VALUES (v_tarea_filtro, v_piscina_id, 'bisemanal', NULL, 1, 3, true)
-    ON CONFLICT DO NOTHING;
+    UPDATE pileteria.tareas_piscina 
+    SET tipo_frecuencia = 'bisemanal', intervalo = 1, prioridad = 3, activo = true
+    WHERE tarea_id = v_tarea_filtro AND piscina_id = v_piscina_id;
   END IF;
 END $$;
 
 -- ===========================================
 -- ACTUALIZAR VERSIONES DE CATÁLOGOS
 -- ===========================================
-UPDATE pileteria.catalog_versions SET version = version + 1 WHERE catalog IN ('piscinas', 'propiedades', 'tareas', 'task_config');
+UPDATE pileteria.catalog_versions SET version = version + 1 WHERE catalog IN ('piscinas', 'propiedades', 'tareas', 'tareas_piscina');
 
 -- ===========================================
 -- VERIFICACIÓN FINAL
@@ -481,10 +482,11 @@ BEGIN
 
   -- ========== CREAR REPORTES Y SUS MEDICIONES ==========
   -- Las mediciones ahora van en reporte_mediciones, no en campos de reportes
+  -- El estado es ahora estado_piscina: muy_malo, malo, regular, bueno, excelente
   
   -- Reporte 1: Piscina Principal - valores ideales (salina)
   INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
-  VALUES (v_piscina_principal, v_debug_user_id, 'aprobado', 'Piscina en excelente estado. Agua cristalina.', NOW() - INTERVAL '2 hours')
+  VALUES (v_piscina_principal, v_debug_user_id, 'excelente', 'Piscina en excelente estado. Agua cristalina.', NOW() - INTERVAL '2 hours')
   RETURNING id INTO v_reporte_id;
   -- Mediciones: pH=7.4, cloro=2.0, sal=3200, producción=85%
   INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.4); -- pH
@@ -494,7 +496,7 @@ BEGIN
   
   -- Reporte 2: Piscina Climatizada - pH ligeramente alto (warning)
   INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
-  VALUES (v_piscina_climatizada, v_debug_user_id, 'enviado', 'Temperatura estable. Se ajustó pH.', NOW() - INTERVAL '3 hours')
+  VALUES (v_piscina_climatizada, v_debug_user_id, 'bueno', 'Temperatura estable. Se ajustó pH.', NOW() - INTERVAL '3 hours')
   RETURNING id INTO v_reporte_id;
   -- Mediciones: pH=7.7, cloro=1.5, temperatura=28.5
   INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.7); -- pH
@@ -503,7 +505,7 @@ BEGIN
 
   -- Reporte 3: Piscina Infantil - cloro bajo (warning)
   INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
-  VALUES (v_piscina_infantil, v_debug_user_id, 'observado', 'Cloro por debajo del ideal. Se agregó producto.', NOW() - INTERVAL '1 day' - INTERVAL '4 hours')
+  VALUES (v_piscina_infantil, v_debug_user_id, 'regular', 'Cloro por debajo del ideal. Se agregó producto.', NOW() - INTERVAL '1 day' - INTERVAL '4 hours')
   RETURNING id INTO v_reporte_id;
   -- Mediciones: pH=7.2, cloro=0.7
   INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.2); -- pH
@@ -511,21 +513,21 @@ BEGIN
   
   -- Reporte 4: Semi-olímpica - valores ideales
   INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
-  VALUES (v_piscina_semiolimpica, v_debug_user_id, 'aprobado', 'Todo en orden.', NOW() - INTERVAL '1 day' - INTERVAL '5 hours')
+  VALUES (v_piscina_semiolimpica, v_debug_user_id, 'excelente', 'Todo en orden.', NOW() - INTERVAL '1 day' - INTERVAL '5 hours')
   RETURNING id INTO v_reporte_id;
   INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.3); -- pH
   INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 2, 2.5); -- cloro
 
   -- Reporte 5: Recreativa - pH crítico bajo
   INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
-  VALUES (v_piscina_recreativa, v_debug_user_id, 'observado', 'pH muy bajo, se requiere intervención urgente.', NOW() - INTERVAL '2 days' - INTERVAL '3 hours')
+  VALUES (v_piscina_recreativa, v_debug_user_id, 'malo', 'pH muy bajo, se requiere intervención urgente.', NOW() - INTERVAL '2 days' - INTERVAL '3 hours')
   RETURNING id INTO v_reporte_id;
   INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 6.5); -- pH crítico
   INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 2, 1.8); -- cloro
   
   -- Reporte 6: Natatorio - valores ideales con temperatura
   INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
-  VALUES (v_piscina_natatorio, v_debug_user_id, 'aprobado', 'Piscina en condiciones óptimas para natación.', NOW() - INTERVAL '2 days' - INTERVAL '6 hours')
+  VALUES (v_piscina_natatorio, v_debug_user_id, 'excelente', 'Piscina en condiciones óptimas para natación.', NOW() - INTERVAL '2 days' - INTERVAL '6 hours')
   RETURNING id INTO v_reporte_id;
   INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.5); -- pH
   INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 2, 2.2); -- cloro
@@ -533,7 +535,7 @@ BEGIN
 
   -- Reporte 7: Piscina Principal - cloro alto (warning)
   INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
-  VALUES (v_piscina_principal, v_debug_user_id, 'enviado', 'Cloro algo elevado, se redujo producción del clorador.', NOW() - INTERVAL '3 days' - INTERVAL '2 hours')
+  VALUES (v_piscina_principal, v_debug_user_id, 'bueno', 'Cloro algo elevado, se redujo producción del clorador.', NOW() - INTERVAL '3 days' - INTERVAL '2 hours')
   RETURNING id INTO v_reporte_id;
   INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.4); -- pH
   INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 2, 3.8); -- cloro alto
@@ -542,7 +544,7 @@ BEGIN
   
   -- Reporte 8: Climatizada - temperatura alta
   INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
-  VALUES (v_piscina_climatizada, v_debug_user_id, 'aprobado', 'Temperatura elevada por calor exterior. Se ajustó termostato.', NOW() - INTERVAL '3 days' - INTERVAL '4 hours')
+  VALUES (v_piscina_climatizada, v_debug_user_id, 'bueno', 'Temperatura elevada por calor exterior. Se ajustó termostato.', NOW() - INTERVAL '3 days' - INTERVAL '4 hours')
   RETURNING id INTO v_reporte_id;
   INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.3); -- pH
   INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 2, 1.8); -- cloro
@@ -550,14 +552,14 @@ BEGIN
 
   -- Reporte 9: Infantil - valores perfectos (revisado)
   INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en, revisor_id, revisado_en)
-  VALUES (v_piscina_infantil, v_debug_user_id, 'aprobado', 'Control rutinario sin novedades.', NOW() - INTERVAL '7 days', v_debug_user_id, NOW() - INTERVAL '6 days')
+  VALUES (v_piscina_infantil, v_debug_user_id, 'excelente', 'Control rutinario sin novedades.', NOW() - INTERVAL '7 days', v_debug_user_id, NOW() - INTERVAL '6 days')
   RETURNING id INTO v_reporte_id;
   INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.4); -- pH
   INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 2, 2.0); -- cloro
   
   -- Reporte 10: Semi-olímpica - con sal para test
   INSERT INTO pileteria.reportes (piscina_id, piletero_id, estado, observaciones, realizado_en)
-  VALUES (v_piscina_semiolimpica, v_debug_user_id, 'enviado', 'Nota: Sal agregada para test aunque no es salina.', NOW() - INTERVAL '7 days' - INTERVAL '5 hours')
+  VALUES (v_piscina_semiolimpica, v_debug_user_id, 'bueno', 'Nota: Sal agregada para test aunque no es salina.', NOW() - INTERVAL '7 days' - INTERVAL '5 hours')
   RETURNING id INTO v_reporte_id;
   INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 1, 7.2); -- pH
   INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (v_reporte_id, 2, 1.5); -- cloro

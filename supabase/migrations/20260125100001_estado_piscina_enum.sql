@@ -36,16 +36,31 @@ SET estado_nuevo = COALESCE(
   'regular'::pileteria.estado_piscina
 );
 
--- 4. Eliminar columna vieja y renombrar nueva
+-- 4. Eliminar políticas que dependen de la columna estado antes de dropearla
+DROP POLICY IF EXISTS "Supervisor actualiza estado de reportes" ON pileteria.reportes;
+DROP POLICY IF EXISTS "pileteria_reportes_update_authenticated" ON pileteria.reportes;
+
+-- 5. Eliminar columna vieja y renombrar nueva
 ALTER TABLE pileteria.reportes DROP COLUMN estado;
 ALTER TABLE pileteria.reportes RENAME COLUMN estado_nuevo TO estado;
 
--- 5. Hacer NOT NULL con default
+-- 6. Hacer NOT NULL con default
 ALTER TABLE pileteria.reportes 
   ALTER COLUMN estado SET NOT NULL,
   ALTER COLUMN estado SET DEFAULT 'regular'::pileteria.estado_piscina;
 
--- 6. Eliminar el enum viejo (estado_reporte)
+-- 7. Recrear política de update para supervisores (ya no depende del valor de estado)
+CREATE POLICY "Supervisor actualiza reportes"
+ON pileteria.reportes FOR UPDATE TO authenticated
+USING (
+  public.is_supervisor_pileteria()
+  AND piscina_id IN (
+    SELECT id FROM pileteria.piscinas
+    WHERE cuenta_id IN (SELECT public.my_cuenta_ids())
+  )
+);
+
+-- 8. Eliminar el enum viejo (estado_reporte)
 DROP TYPE IF EXISTS pileteria.estado_reporte;
 
 -- 7. Eliminar la medición tipo estado_piscina (ya no se usa como medición)
