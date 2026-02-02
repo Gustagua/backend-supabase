@@ -104,12 +104,12 @@ supabase secrets set FCM_SERVICE_ACCOUNT='{"type":"service_account",...}'
 - [x] Agregar dependencias (firebase_core, firebase_messaging)
 - [x] Plugin com.google.gms.google-services
 - [x] AndroidManifest: permisos, canales, intent-filter
-- [ ] Reemplazar google-services.json con el real
+- [x] Reemplazar google-services.json con el real
 
 ### Cliente iOS
 - [x] AppDelegate con Firebase + MessagingDelegate
 - [x] Info.plist: remote-notification background mode
-- [ ] Reemplazar GoogleService-Info.plist con el real
+- [x] Reemplazar GoogleService-Info.plist con el real
 - [ ] Configurar APNs key en Firebase Console
 
 ### Testing
