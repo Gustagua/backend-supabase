@@ -173,19 +173,24 @@ export class PushHandler extends BaseChannelHandler {
     }
     
     // 2. Verificar configuración de FCM
-    const serviceAccountJson = Deno.env.get('FCM_SERVICE_ACCOUNT');
+    const serviceAccountB64 = Deno.env.get('FCM_SERVICE_ACCOUNT');
     const projectId = Deno.env.get('FCM_PROJECT_ID');
     
-    if (!serviceAccountJson || !projectId) {
+    if (!serviceAccountB64 || !projectId) {
       console.log(`[PUSH] FCM not configured. Would send to ${payload.recipient_id}: ${payload.title}`);
       return this.skipped('FCM not configured');
     }
     
     let serviceAccount: ServiceAccountKey;
     try {
+      // FCM_SERVICE_ACCOUNT viene en base64 para evitar problemas con caracteres especiales
+      const serviceAccountJson = atob(serviceAccountB64);
+      console.log('[PUSH] Service account JSON length:', serviceAccountJson.length);
       serviceAccount = JSON.parse(serviceAccountJson);
-    } catch {
-      console.error('[PUSH] Invalid FCM_SERVICE_ACCOUNT JSON');
+      console.log('[PUSH] Service account loaded for project:', serviceAccount.project_id);
+      console.log('[PUSH] Client email:', serviceAccount.client_email);
+    } catch (e) {
+      console.error('[PUSH] Invalid FCM_SERVICE_ACCOUNT (must be base64-encoded JSON):', e);
       return this.failed('Invalid FCM configuration');
     }
     
