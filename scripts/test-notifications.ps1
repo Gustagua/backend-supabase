@@ -73,14 +73,16 @@ function Test-Status {
     try {
         $response = Invoke-RestMethod -Uri "$testFunctionUrl/status" -Method Get -Headers $headers
         
-        if ($response.status -eq "ok") {
-            Write-Success "Funcion test-notifications activa"
-            Write-Host "  Channels disponibles: $($response.channels -join ', ')" -ForegroundColor Gray
-            Write-Host "  Timestamp: $($response.timestamp)" -ForegroundColor Gray
+        if ($response.success -eq $true) {
+            Write-Success "Sistema de notificaciones operativo"
+            Write-Host "  Test recipient: $($response.details.checks.test_recipient.detail)" -ForegroundColor Gray
+            Write-Host "  Templates: $($response.details.checks.templates.detail)" -ForegroundColor Gray
+            Write-Host "  DB Status: $($response.details.checks.supabase_connection.detail)" -ForegroundColor Gray
             $script:results.passed++
         } else {
-            Write-Err "Status inesperado: $($response | ConvertTo-Json)"
+            Write-Err "Status check fallido: $($response.details.summary)"
             $script:results.failed++
+            $script:results.errors += "Status: $($response.details.summary)"
         }
     } catch {
         Write-Err "Error conectando a test-notifications: $_"
@@ -90,44 +92,51 @@ function Test-Status {
 }
 
 # =============================================================================
-# TEST: Notify (enviar notificacion de prueba)
+# TEST: Notify (enviar notificacion de prueba - usa recipient real)
 # =============================================================================
 function Test-Notify {
     Write-Section "TEST: Notify (envio de notificacion)"
     
-    $body = @{
-        recipient_id = "00000000-0000-0000-0000-000000000001"
-        channels = @("inapp")
-        title = "Test desde PowerShell"
-        body = "Esta es una notificacion de prueba ejecutada desde el script de testing."
-        priority = "normal"
-        data = @{
-            test = $true
-            timestamp = (Get-Date -Format "o")
-        }
-    } | ConvertTo-Json -Depth 3
-    
+    # Primero obtener el recipient real desde el endpoint de status
     try {
+        $statusResponse = Invoke-RestMethod -Uri "$testFunctionUrl/status" -Method Get -Headers $headers
+        $recipientId = $null
+        
+        if ($statusResponse.details.checks.test_recipient.ok) {
+            # Extraer UUID del mensaje "Found: <uuid>"
+            if ($statusResponse.details.checks.test_recipient.detail -match "Found: ([a-f0-9-]+)") {
+                $recipientId = $matches[1]
+            }
+        }
+        
+        if (-not $recipientId) {
+            Write-Err "No se encontro un recipient valido para el test"
+            $script:results.failed++
+            $script:results.errors += "Notify: No test recipient found"
+            return
+        }
+        
+        $body = @{
+            recipient_id = $recipientId
+            channels = @("inapp")
+            title = "Test desde PowerShell"
+            body = "Notificacion de prueba desde el script de testing."
+            priority = "normal"
+            data = @{
+                test = $true
+                timestamp = (Get-Date -Format "o")
+            }
+        } | ConvertTo-Json -Depth 3
+        
         $response = Invoke-RestMethod -Uri "$testFunctionUrl/notify" -Method Post -Headers $headers -Body $body
         
-        if ($response.test_results) {
-            Write-Success "Notificacion de prueba enviada"
-            
-            foreach ($result in $response.test_results) {
-                if ($result.simulated) {
-                    $icon = "[SIM]"
-                } elseif ($result.success) {
-                    $icon = "[OK]"
-                } else {
-                    $icon = "[ERR]"
-                }
-                Write-Host "  $icon Canal $($result.channel): $($result.message)" -ForegroundColor Gray
-            }
-            
+        if ($response.success -eq $true) {
+            Write-Success "Notificacion de prueba enviada (ID: $($response.details.notification_id))"
             $script:results.passed++
         } else {
-            Write-Err "Respuesta inesperada: $($response | ConvertTo-Json)"
+            Write-Err "Error enviando notificacion: $($response.errors -join ', ')"
             $script:results.failed++
+            $script:results.errors += "Notify: $($response.errors -join ', ')"
         }
     } catch {
         Write-Err "Error enviando notificacion: $_"
@@ -145,23 +154,17 @@ function Test-Overdue {
     try {
         $response = Invoke-RestMethod -Uri "$testFunctionUrl/overdue" -Method Post -Headers $headers -Body "{}"
         
-        if ($null -ne $response.overdue_tasks_found) {
+        if ($response.success -eq $true) {
             Write-Success "Verificacion de tareas atrasadas completada"
-            Write-Host "  Tareas atrasadas encontradas: $($response.overdue_tasks_found)" -ForegroundColor Gray
-            Write-Host "  Notificaciones simuladas: $($response.notifications_simulated)" -ForegroundColor Gray
-            
-            if ($response.sample_tasks -and $response.sample_tasks.Count -gt 0) {
-                Write-Host ""
-                Write-Host "  Ejemplos de tareas:" -ForegroundColor Gray
-                $response.sample_tasks | Select-Object -First 3 | ForEach-Object {
-                    Write-Host "    - $($_.tarea_nombre) en $($_.piscina_nombre) ($($_.dias_atraso) dias)" -ForegroundColor DarkGray
-                }
-            }
-            
+            Write-Host "  Recipient: $($response.details.recipient_id)" -ForegroundColor Gray
+            Write-Host "  Dias de atraso simulado: $($response.details.dias_atraso)" -ForegroundColor Gray
+            Write-Host "  Canales test: $($response.details.canales_test -join ', ')" -ForegroundColor Gray
+            Write-Host "  Notification ID: $($response.details.notification_id)" -ForegroundColor Gray
             $script:results.passed++
         } else {
-            Write-Err "Respuesta inesperada: $($response | ConvertTo-Json)"
+            Write-Err "Error: $($response.errors -join ', ')"
             $script:results.failed++
+            $script:results.errors += "Overdue: $($response.errors -join ', ')"
         }
     } catch {
         Write-Err "Error verificando tareas atrasadas: $_"
@@ -195,17 +198,14 @@ function Test-Escalation {
         try {
             $response = Invoke-RestMethod -Uri "$testFunctionUrl/escalation" -Method Post -Headers $headers -Body $body
             
-            $rolesMatch = ($response.destinatarios | Sort-Object) -join "," -eq ($case.expected_roles | Sort-Object) -join ","
-            $channelsMatch = ($response.canales | Sort-Object) -join "," -eq ($case.expected_channels | Sort-Object) -join ","
-            
-            if ($rolesMatch -and $channelsMatch) {
-                Write-Success "Escalamiento para $($case.dias) dia(s): destinatarios=$($response.destinatarios -join ','), canales=$($response.canales -join ',')"
+            if ($response.success -eq $true) {
+                $regla = $response.details.regla_aplicada
+                Write-Success "Escalamiento para $($case.dias) dia(s): destinatarios=[$($regla.destinatarios)], canales=[$($regla.canales)]"
                 $script:results.passed++
             } else {
-                Write-Err "Escalamiento para $($case.dias) dia(s) incorrecto"
-                Write-Host "  Esperado: roles=[$($case.expected_roles -join ',')], canales=[$($case.expected_channels -join ',')]" -ForegroundColor Gray
-                Write-Host "  Obtenido: roles=[$($response.destinatarios -join ',')], canales=[$($response.canales -join ',')]" -ForegroundColor Gray
+                Write-Err "Escalamiento para $($case.dias) dia(s) fallo: $($response.errors -join ', ')"
                 $script:results.failed++
+                $script:results.errors += "Escalation ($($case.dias) dias): $($response.errors -join ', ')"
             }
         } catch {
             Write-Err "Error en test de escalamiento ($($case.dias) dias): $_"

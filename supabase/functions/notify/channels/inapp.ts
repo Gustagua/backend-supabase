@@ -6,8 +6,8 @@
  */
 
 import { SupabaseClient } from "jsr:@supabase/supabase-js@2";
-import { BaseChannelHandler } from "../_shared/sendable.ts";
-import { ChannelResult, NotificationPayload, Channel } from "../_shared/notification-types.ts";
+import { BaseChannelHandler } from "../../_shared/sendable.ts";
+import { ChannelResult, NotificationPayload, Channel } from "../../_shared/notification-types.ts";
 
 export class InAppHandler extends BaseChannelHandler {
   readonly channel: Channel = 'inapp';

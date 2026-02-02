@@ -356,10 +356,11 @@ INSERT INTO pileteria.tareas (nombre, descripcion, orden) VALUES
 
 -- Asignación de tareas a piscinas
 CREATE TABLE pileteria.tareas_piscina (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   tarea_id BIGINT NOT NULL REFERENCES pileteria.tareas(id) ON DELETE CASCADE,
   piscina_id BIGINT NOT NULL REFERENCES pileteria.piscinas(id) ON DELETE CASCADE,
   obligatorio BOOLEAN NOT NULL DEFAULT false,  -- Si es obligatoria en cada visita
-  PRIMARY KEY (tarea_id, piscina_id)
+  UNIQUE (tarea_id, piscina_id)
 );
 
 COMMENT ON TABLE pileteria.tareas_piscina IS 'Qué tareas aplican a cada piscina';

@@ -67,3 +67,28 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA trabajos
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA trabajos TO authenticated;
 ALTER DEFAULT PRIVILEGES IN SCHEMA trabajos
   GRANT USAGE, SELECT ON SEQUENCES TO authenticated;
+
+-- ===========================================
+-- SERVICE ROLE: Acceso completo a todos los schemas
+-- ===========================================
+-- service_role es usado por Edge Functions y backend.
+-- Necesita acceso completo para operaciones administrativas.
+GRANT USAGE ON SCHEMA worker TO service_role;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA worker TO service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA worker TO service_role;
+
+GRANT USAGE ON SCHEMA clients TO service_role;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA clients TO service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA clients TO service_role;
+
+GRANT USAGE ON SCHEMA pileteria TO service_role;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA pileteria TO service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA pileteria TO service_role;
+
+GRANT USAGE ON SCHEMA stock TO service_role;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA stock TO service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA stock TO service_role;
+
+GRANT USAGE ON SCHEMA trabajos TO service_role;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA trabajos TO service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA trabajos TO service_role;

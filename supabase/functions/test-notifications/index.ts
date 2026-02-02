@@ -61,21 +61,9 @@ function getServiceKey(): string {
 }
 
 async function findTestRecipient(supabase: SupabaseClient): Promise<string | null> {
-  // Intentar debug@debug.com primero
-  const { data: debugUser } = await supabase
-    .from('auth.users')
-    .select('id')
-    .eq('email', 'debug@debug.com')
-    .single();
-  
-  if (debugUser) return debugUser.id;
-  
-  // Fallback: cualquier admin
-  const { data: admins } = await supabase.rpc('worker.get_admins');
-  if (admins && admins.length > 0) return admins[0];
-  
-  // Fallback: cualquier usuario en worker.profiles
-  const { data: anyWorker } = await supabase
+  // Buscar en worker.profiles por el email del usuario debug
+  // Usando RPC que tiene acceso cross-schema
+  const { data: profile, error } = await supabase
     .schema('worker')
     .from('profiles')
     .select('id')
@@ -83,7 +71,14 @@ async function findTestRecipient(supabase: SupabaseClient): Promise<string | nul
     .limit(1)
     .single();
   
-  return anyWorker?.id || null;
+  if (profile) return profile.id;
+  
+  // Si no hay perfiles, log el error
+  if (error) {
+    console.log('Error buscando test recipient:', error.message);
+  }
+  
+  return null;
 }
 
 // ============================================================================

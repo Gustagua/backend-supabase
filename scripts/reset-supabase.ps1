@@ -4,13 +4,15 @@
 #
 # Este script:
 #   1. Reinicia la base de datos con `supabase db reset`
-#   2. Ejecuta seeds adicionales (SQL files)
-#   3. Crea el usuario de debug via API de Auth
+#   2. Crea el usuario de debug via API de Auth
+#   3. Ejecuta seeds adicionales (SQL files)
+#   4. Inicia las Edge Functions con `supabase functions serve`
 #
 # Uso:
 #   .\scripts\reset-supabase.ps1              # Reset completo
 #   .\scripts\reset-supabase.ps1 -NoSeed      # Sin ejecutar seeds
 #   .\scripts\reset-supabase.ps1 -NoDebugUser # Sin crear usuario debug
+#   .\scripts\reset-supabase.ps1 -NoFunctions # Sin iniciar Edge Functions
 #   .\scripts\reset-supabase.ps1 -SeedOnly    # Solo ejecutar seeds (sin reset)
 #
 # Requisitos:
@@ -21,6 +23,7 @@
 param(
     [switch]$NoSeed,
     [switch]$NoDebugUser,
+    [switch]$NoFunctions,
     [switch]$SeedOnly,
     [switch]$Help
 )
@@ -123,6 +126,7 @@ Uso: .\reset-supabase.ps1 [opciones]
 Opciones:
   -NoSeed        No ejecutar archivos seed
   -NoDebugUser   No crear usuario de debug
+  -NoFunctions   No iniciar Edge Functions
   -SeedOnly      Solo ejecutar seeds (omitir reset de DB)
   -Help          Mostrar esta ayuda
 
@@ -130,6 +134,7 @@ Ejemplos:
   .\reset-supabase.ps1                    # Reset completo
   .\reset-supabase.ps1 -SeedOnly          # Solo seeds (DB ya reseteada)
   .\reset-supabase.ps1 -NoDebugUser       # Sin usuario debug
+  .\reset-supabase.ps1 -NoFunctions       # Sin Edge Functions
 "@
     exit 0
 }
@@ -149,7 +154,7 @@ Write-Host ""
 # ----------------------------------------------------------------------------
 # Verificar que Supabase esta corriendo
 # ----------------------------------------------------------------------------
-Write-Step "0/4" "Verificando Supabase CLI..."
+Write-Step "0/5" "Verificando Supabase CLI..."
 
 if (-not (Test-SupabaseRunning)) {
     Write-Err "Supabase no esta corriendo en $SUPABASE_URL"
@@ -166,7 +171,7 @@ Write-Host ""
 # PASO 1: Reset de base de datos
 # ----------------------------------------------------------------------------
 if (-not $SeedOnly) {
-    Write-Step "1/4" "Reseteando base de datos..."
+    Write-Step "1/5" "Reseteando base de datos..."
     Write-Info "Ejecutando: supabase db reset"
     
     Push-Location $RootDir
@@ -184,7 +189,7 @@ if (-not $SeedOnly) {
         Pop-Location
     }
 } else {
-    Write-Step "1/4" "Reset omitido (-SeedOnly)"
+    Write-Step "1/5" "Reset omitido (-SeedOnly)"
 }
 Write-Host ""
 
@@ -192,7 +197,7 @@ Write-Host ""
 # PASO 2: Crear usuario de debug (ANTES de los seeds)
 # ----------------------------------------------------------------------------
 if (-not $NoDebugUser) {
-    Write-Step "2/4" "Creando usuario de debug..."
+    Write-Step "2/5" "Creando usuario de debug..."
     Write-Info "Email: $DEBUG_EMAIL"
     Write-Info "Password: $DEBUG_PASSWORD"
     
@@ -225,7 +230,7 @@ if (-not $NoDebugUser) {
         }
     }
 } else {
-    Write-Step "2/4" "Usuario debug omitido (-NoDebugUser)"
+    Write-Step "2/5" "Usuario debug omitido (-NoDebugUser)"
 }
 Write-Host ""
 
@@ -233,7 +238,7 @@ Write-Host ""
 # PASO 3: Ejecutar seeds (DESPUES de crear el usuario)
 # ----------------------------------------------------------------------------
 if (-not $NoSeed) {
-    Write-Step "3/4" "Ejecutando seeds..."
+    Write-Step "3/5" "Ejecutando seeds..."
     
     $seedCount = $SEED_FILES.Count
     Write-Info "Seeds configurados: $seedCount"
@@ -256,14 +261,14 @@ if (-not $NoSeed) {
     }
     Write-Success "Seeds completados"
 } else {
-    Write-Step "3/4" "Seeds omitidos (-NoSeed)"
+    Write-Step "3/5" "Seeds omitidos (-NoSeed)"
 }
 Write-Host ""
 
 # ----------------------------------------------------------------------------
 # PASO 4: Verificacion final
 # ----------------------------------------------------------------------------
-Write-Step "4/4" "Verificacion final..."
+Write-Step "4/5" "Verificacion final..."
 
 # Verificar que la DB responde
 try {
@@ -271,6 +276,30 @@ try {
     Write-Success "Base de datos respondiendo"
 } catch {
     Write-Err "La base de datos no responde"
+}
+
+Write-Host ""
+
+# ----------------------------------------------------------------------------
+# PASO 5: Iniciar Edge Functions
+# ----------------------------------------------------------------------------
+if (-not $NoFunctions) {
+    Write-Step "5/5" "Iniciando Edge Functions..."
+    Write-Info "Ejecutando: supabase functions serve (background)"
+    
+    Push-Location $RootDir
+    try {
+        # Iniciar functions serve en background
+        Start-Process -FilePath "supabase" -ArgumentList "functions", "serve" -WindowStyle Hidden
+        Write-Success "Edge Functions iniciadas en background"
+        Write-Info "Funciones disponibles en: $SUPABASE_URL/functions/v1/<function-name>"
+    } catch {
+        Write-Err "Error iniciando Edge Functions: $_"
+    } finally {
+        Pop-Location
+    }
+} else {
+    Write-Step "5/5" "Edge Functions omitidas (-NoFunctions)"
 }
 
 Write-Host ""
@@ -282,6 +311,9 @@ Write-Host "URLs disponibles:" -ForegroundColor Cyan
 Write-Host "  API:          $SUPABASE_URL" -ForegroundColor White
 Write-Host "  Studio:       http://localhost:54323" -ForegroundColor White
 Write-Host "  DB:           postgresql://postgres:postgres@localhost:54322/postgres" -ForegroundColor White
+if (-not $NoFunctions) {
+    Write-Host "  Functions:    $SUPABASE_URL/functions/v1/" -ForegroundColor White
+}
 Write-Host ""
 if (-not $NoDebugUser) {
     Write-Host "Usuario de debug:" -ForegroundColor Cyan
