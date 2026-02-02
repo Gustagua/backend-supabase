@@ -4,7 +4,7 @@
  * Detecta tareas atrasadas y envía notificaciones según la configuración
  * de escalamiento definida en cada tarea_piscina.
  * 
- * Ejecutado como cron job cada 3 horas.
+ * Ejecutado como cron job cada 4 horas.
  * 
  * Lógica de escalamiento:
  *   - Cada tarea tiene notificacion_config con reglas por días de atraso
@@ -150,7 +150,7 @@ async function wasRecentlyNotified(
   supabase: SupabaseClient,
   recipientId: string,
   taskId: number,
-  hoursAgo: number = 3
+  hoursAgo: number = 24
 ): Promise<boolean> {
   const cutoff = new Date(Date.now() - hoursAgo * 60 * 60 * 1000).toISOString();
   
@@ -234,11 +234,12 @@ async function checkOverdueTasks(): Promise<WorkerResult> {
     // Enviar a cada destinatario
     for (const recipientId of recipientIds) {
       // Verificar que no hayamos notificado recientemente (evitar spam)
+      // Una notificación por día máximo por tarea atrasada
       const recentlyNotified = await wasRecentlyNotified(
         supabase,
         recipientId,
         task.tarea_piscina_id,
-        3 // horas - coincide con el cron
+        24 // horas - máximo 1 notificación por día
       );
       
       if (recentlyNotified) {
