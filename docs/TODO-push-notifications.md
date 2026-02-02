@@ -1,32 +1,12 @@
-# TODO: Push Notifications (FCM/APNs)
+# Push Notifications (FCM/APNs)
 
-## Estado: PENDIENTE
+## Estado: IMPLEMENTADO ✅
 
-## Prioridad: MEDIA
+## Implementación
 
-Las notificaciones push permiten enviar alertas instantáneas al dispositivo del usuario incluso cuando la app está cerrada.
+Las notificaciones push están implementadas usando Firebase Cloud Messaging (FCM) con la API v1 HTTP.
 
-## Por qué Push vs WorkManager
-
-### Situación actual
-- **WorkManager**: Sync de reportes en background ✅
-- **Notificaciones locales**: Progreso de upload ✅
-- **In-app notifications**: Tareas atrasadas, mensajes ✅
-
-### Limitación
-Las notificaciones **in-app** solo se ven cuando el usuario abre la app. Para alertas urgentes (tarea crítica atrasada), necesitamos **push**.
-
-### Comparación
-
-| Aspecto | WorkManager + Polling | Push (FCM/APNs) |
-|---------|----------------------|-----------------|
-| Costo | Gratis | FCM gratis, APNs $99/año |
-| App cerrada | ⚠️ Limitado iOS | ✅ Funciona |
-| Latencia | ~5-15 min | ~1-3 seg |
-| Batería | Mayor consumo | Optimizado |
-| iOS background | 30s máx | Sin límite |
-
-## Arquitectura Propuesta
+### Arquitectura
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -35,19 +15,20 @@ Las notificaciones **in-app** solo se ven cuando el usuario abre la app. Para al
 │                                                              │
 │  1. Edge Function detecta evento                            │
 │  2. Inserta en notifications (channels: '{inapp,push}')     │
-│  3. Trigger llama a send-push Edge Function                 │
-│  4. send-push envía a FCM (Android) / APNs (iOS)            │
+│  3. notify/channels/push.ts envía via FCM v1 API            │
+│  4. OAuth2 con Service Account para autenticación           │
 │                                                              │
 └─────────────────────────────────────────────────────────────┘
                           │
                           ▼
 ┌─────────────────────────────────────────────────────────────┐
-│                    FCM / APNs                               │
+│                  FCM v1 HTTP API                            │
 ├─────────────────────────────────────────────────────────────┤
 │                                                              │
-│  - Firebase Cloud Messaging (Android + iOS unificado)       │
-│  - Maneja delivery, retry, batería                          │
-│  - Envía a dispositivo del usuario                          │
+│  - Endpoint: fcm.googleapis.com/v1/projects/{id}/messages   │
+│  - Auth: OAuth2 Bearer token (JWT signed con service acc)   │
+│  - Soporta Android + iOS nativamente                        │
+│  - Maneja tokens inválidos automáticamente                  │
 │                                                              │
 └─────────────────────────────────────────────────────────────┘
                           │
@@ -56,54 +37,125 @@ Las notificaciones **in-app** solo se ven cuando el usuario abre la app. Para al
 │                      CLIENTE                                │
 ├─────────────────────────────────────────────────────────────┤
 │                                                              │
-│  1. App registra FCM token al login                         │
-│  2. Token se guarda en user_preferences.push_token          │
-│  3. firebase_messaging recibe notificación                  │
-│  4. flutter_local_notifications muestra en barra            │
-│  5. Tap abre app y navega a detalle                         │
+│  1. firebase_messaging obtiene token FCM                    │
+│  2. Token se guarda via notifications.register_push_token   │
+│  3. Soporta múltiples dispositivos (max 5)                  │
+│  4. flutter_local_notifications muestra en foreground       │
+│  5. Deep linking desde notificación                         │
 │                                                              │
 └─────────────────────────────────────────────────────────────┘
 ```
 
-## Tareas
+## Configuración Requerida
+
+### 1. Firebase Console
+
+1. Crear proyecto en [Firebase Console](https://console.firebase.google.com)
+2. Agregar app Android: `com.gustagua.gpg`
+3. Agregar app iOS: `com.gustagua.gpg`
+4. Descargar archivos de configuración:
+   - Android: `google-services.json` → `apps/pileteria/gpg-mobile/android/app/`
+   - iOS: `GoogleService-Info.plist` → `apps/pileteria/gpg-mobile/ios/Runner/`
+
+### 2. Service Account (Backend)
+
+1. En Firebase Console → Project Settings → Service accounts
+2. Generate new private key (JSON)
+3. Configurar secrets en Supabase:
+
+```bash
+# Desarrollo local
+supabase secrets set FCM_PROJECT_ID=gustagua-gpg
+supabase secrets set FCM_SERVICE_ACCOUNT='{"type":"service_account",...}'
+
+# Producción
+# Configurar en dashboard de Supabase → Edge Functions → Secrets
+```
+
+### 3. iOS: Certificado APNs
+
+1. Apple Developer Portal → Certificates → APNs Key
+2. Subir la key (.p8) a Firebase Console → Project Settings → Cloud Messaging → APNs Authentication Key
+
+## Archivos Implementados
 
 ### Backend
-- [ ] Configurar proyecto Firebase
-- [ ] Agregar credenciales FCM a Supabase secrets
-- [ ] Crear Edge Function `send-push`
-- [ ] Trigger en tabla notifications para llamar send-push
-- [ ] Actualizar check-overdue-tasks para usar channels: '{inapp,push}'
+- [supabase/functions/notify/channels/push.ts](../../supabase/functions/notify/channels/push.ts) - Handler FCM v1
+- [supabase/migrations/20260202100001_push_tokens_multi_device.sql](../../supabase/migrations/20260202100001_push_tokens_multi_device.sql) - Schema
 
-### Cliente
-- [ ] Agregar dependencia `firebase_messaging`
-- [ ] Configurar Firebase en Android (google-services.json)
-- [ ] Configurar Firebase en iOS (GoogleService-Info.plist)
-- [ ] Registrar FCM token al login
-- [ ] Guardar token en user_preferences
-- [ ] Handler para notificaciones en foreground/background
-- [ ] Deep linking desde notificación a pantalla específica
+### Cliente (GPG Mobile)
+- [lib/infra/notifications/push_notification_service.dart](../../apps/pileteria/gpg-mobile/lib/infra/notifications/push_notification_service.dart) - Servicio FCM
+- [android/app/build.gradle.kts](../../apps/pileteria/gpg-mobile/android/app/build.gradle.kts) - Plugin Google Services
+- [android/app/src/main/AndroidManifest.xml](../../apps/pileteria/gpg-mobile/android/app/src/main/AndroidManifest.xml) - Permisos y canales
+- [ios/Runner/AppDelegate.swift](../../apps/pileteria/gpg-mobile/ios/Runner/AppDelegate.swift) - Firebase + Messaging delegate
+- [ios/Runner/Info.plist](../../apps/pileteria/gpg-mobile/ios/Runner/Info.plist) - Background modes
+
+## Checklist
+
+### Backend
+- [x] Implementar FCM v1 API (OAuth2 + JWT)
+- [x] Soporte múltiples dispositivos por usuario
+- [x] Limpieza automática de tokens inválidos
+- [x] Migración para push_tokens array
+- [x] Funciones register/unregister_push_token
+- [ ] Configurar secrets FCM en producción
+
+### Cliente Android
+- [x] Agregar dependencias (firebase_core, firebase_messaging)
+- [x] Plugin com.google.gms.google-services
+- [x] AndroidManifest: permisos, canales, intent-filter
+- [ ] Reemplazar google-services.json con el real
+
+### Cliente iOS
+- [x] AppDelegate con Firebase + MessagingDelegate
+- [x] Info.plist: remote-notification background mode
+- [ ] Reemplazar GoogleService-Info.plist con el real
+- [ ] Configurar APNs key en Firebase Console
 
 ### Testing
-- [ ] Test envío desde Supabase a dispositivo
+- [ ] Test envío desde Edge Function
+- [ ] Test recepción con app en foreground
+- [ ] Test recepción con app en background
 - [ ] Test recepción con app cerrada
 - [ ] Test deep linking
 
-## Estimación
-- Backend: 4-6 horas
-- Cliente: 6-8 horas
-- Testing: 2-4 horas
+## Uso
+
+### Enviar push notification
+
+```typescript
+// Desde Edge Function
+await supabase.functions.invoke('notify', {
+  body: {
+    recipient_id: userId,
+    title: 'Tarea atrasada',
+    body: 'Piscina Hotel Sol necesita mantenimiento',
+    channels: ['inapp', 'push'],  // ← Incluir 'push'
+    priority: 'high',
+    action_url: '/piscinas/123',
+    data: { piscina_id: 123 },
+  }
+});
+```
+
+### Registrar token (cliente)
+
+```dart
+// Automático al iniciar app y después del login
+await PushNotificationService.instance.initialize();
+await PushNotificationService.instance.syncTokenWithServer();
+```
 
 ## Dependencias
-- Cuenta Firebase (gratuita)
-- Apple Developer Program ($99/año) - solo si queremos iOS
 
-## Alternativa sin costo iOS
-Si no se tiene Apple Developer:
-1. Solo Android con push
-2. iOS usa polling más frecuente (cada 1-2 min cuando app en background)
-3. Notificaciones críticas muestran banner al abrir app
+| Paquete | Versión | Uso |
+|---------|---------|-----|
+| firebase_core | ^3.8.1 | Inicialización Firebase |
+| firebase_messaging | ^15.1.6 | FCM client |
+| flutter_local_notifications | ^18.0.1 | Mostrar en foreground |
 
-## Referencias
-- [Firebase Cloud Messaging](https://firebase.google.com/docs/cloud-messaging)
-- [flutter_firebase_messaging](https://pub.dev/packages/firebase_messaging)
-- [Supabase + FCM](https://supabase.com/docs/guides/functions/examples/push-notifications)
+## Limitaciones Conocidas
+
+1. **iOS Simulator**: No soporta push notifications (usar dispositivo real)
+2. **Rate limits FCM**: 1000 mensajes/min por proyecto (suficiente para GPG)
+3. **Token refresh**: FCM puede cambiar tokens; el cliente lo maneja automáticamente
