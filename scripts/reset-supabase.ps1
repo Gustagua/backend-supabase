@@ -285,12 +285,26 @@ Write-Host ""
 # ----------------------------------------------------------------------------
 if (-not $NoFunctions) {
     Write-Step "5/5" "Iniciando Edge Functions..."
-    Write-Info "Ejecutando: supabase functions serve (background)"
+    
+    # Verificar si existe archivo .env.local con secrets
+    $envFile = Join-Path $SupabaseDir ".env.local"
     
     Push-Location $RootDir
     try {
-        # Iniciar functions serve en background
-        Start-Process -FilePath "supabase" -ArgumentList "functions", "serve" -WindowStyle Hidden
+        if (Test-Path $envFile) {
+            Write-Info "Usando secrets de: supabase/.env.local"
+            Write-Info "Ejecutando: supabase functions serve --env-file supabase/.env.local"
+            
+            # Iniciar con archivo de env (contiene FCM secrets, etc)
+            Start-Process -FilePath "supabase" -ArgumentList "functions", "serve", "--env-file", "supabase/.env.local" -WindowStyle Hidden
+        } else {
+            Write-Host "  [WARN] No se encontro supabase/.env.local - secrets no disponibles" -ForegroundColor Yellow
+            Write-Info "Ejecutando: supabase functions serve (sin secrets)"
+            
+            # Iniciar sin archivo de env
+            Start-Process -FilePath "supabase" -ArgumentList "functions", "serve" -WindowStyle Hidden
+        }
+        
         Write-Success "Edge Functions iniciadas en background"
         Write-Info "Funciones disponibles en: $SUPABASE_URL/functions/v1/<function-name>"
     } catch {

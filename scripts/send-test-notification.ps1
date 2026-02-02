@@ -1,42 +1,15 @@
-# ============================================================================
-# send-test-notification.ps1 - Envía notificación de prueba
-# ============================================================================
-#
-# Uso:
-#   .\send-test-notification.ps1                    # Interactivo
-#   .\send-test-notification.ps1 -UserId <uuid>     # A usuario específico
-#   .\send-test-notification.ps1 -Interactive       # Menú interactivo
-#
-# Ejemplos:
-#   .\send-test-notification.ps1 -Channels inapp,push
-#   .\send-test-notification.ps1 -Channels push -Priority high
-#   .\send-test-notification.ps1 -Interactive
-# ============================================================================
+# send-test-notification.ps1 - Envia notificacion de prueba
+# Uso: .\send-test-notification.ps1 [-Interactive] [-Channels inapp,push]
 
 param(
-    [Parameter()]
     [string]$UserId = "",
-    
-    [Parameter()]
-    [string]$Title = "Notificación de prueba",
-    
-    [Parameter()]
-    [string]$Body = "Esta es una notificación de prueba enviada desde PowerShell",
-    
-    [Parameter()]
+    [string]$Title = "Notificacion de prueba",
+    [string]$Body = "Esta es una notificacion de prueba",
     [ValidateSet("low", "normal", "high", "critical")]
     [string]$Priority = "normal",
-    
-    [Parameter()]
     [string]$Category = "system",
-    
-    [Parameter()]
     [string]$Channels = "inapp",
-    
-    [Parameter()]
     [switch]$Interactive,
-    
-    [Parameter()]
     [string]$SupabaseUrl = "http://127.0.0.1:54321"
 )
 
@@ -54,30 +27,35 @@ $Headers = @{
 
 Write-Host "=== SEND TEST NOTIFICATION ===" -ForegroundColor Cyan
 
-# Menú interactivo si se solicita
+# Modo interactivo
 if ($Interactive) {
     Write-Host ""
     Write-Host "--- Modo Interactivo ---" -ForegroundColor Yellow
     Write-Host ""
     
-    # Seleccionar usuario
+    # Listar usuarios
     Write-Host "Buscando usuarios..." -ForegroundColor Yellow
     try {
-        $allProfiles = Invoke-RestMethod -Uri "$SupabaseUrl/rest/v1/profiles?select=id,nombre,email&limit=10" -Method GET -Headers ($Headers + @{"Accept-Profile" = "worker"})
+        $listUri = New-Object System.UriBuilder "$SupabaseUrl/rest/v1/profiles"
+        $listUri.Query = 'select=id,nombre,email&limit=10'
+        $allProfiles = Invoke-RestMethod -Uri $listUri.Uri -Method GET -Headers ($Headers + @{"Accept-Profile" = "worker"})
         
         Write-Host ""
         Write-Host "Usuarios disponibles:" -ForegroundColor Cyan
         for ($i = 0; $i -lt $allProfiles.Count; $i++) {
-            Write-Host "  [$($i+1)] $($allProfiles[$i].nombre) <$($allProfiles[$i].email)>"
+            $nombre = $allProfiles[$i].nombre
+            $email = $allProfiles[$i].email
+            Write-Host "  [$($i+1)] $nombre ($email)"
         }
         Write-Host ""
         
         $selection = Read-Host "Selecciona usuario (1-$($allProfiles.Count))"
         $UserId = $allProfiles[[int]$selection - 1].id
-        
-        Write-Host "  ✓ Usuario: $($allProfiles[[int]$selection - 1].nombre)" -ForegroundColor Green
-    } catch {
-        Write-Host "Error: $_" -ForegroundColor Red
+        $selectedName = $allProfiles[[int]$selection - 1].nombre
+        Write-Host "  OK Usuario: $selectedName" -ForegroundColor Green
+    }
+    catch {
+        Write-Host "Error listando usuarios: $_" -ForegroundColor Red
         exit 1
     }
     
@@ -96,93 +74,76 @@ if ($Interactive) {
         "3" { $Channels = "inapp,push" }
         default { $Channels = "inapp" }
     }
-    
-    Write-Host "  ✓ Canales: $Channels" -ForegroundColor Green
+    Write-Host "  OK Canales: $Channels" -ForegroundColor Green
     
     # Seleccionar prioridad
     Write-Host ""
-    Write-Host "Prioridades disponibles:" -ForegroundColor Cyan
-    Write-Host "  [1] low"
-    Write-Host "  [2] normal"
-    Write-Host "  [3] high"
-    Write-Host "  [4] critical"
-    Write-Host ""
-    
+    Write-Host "Prioridades:" -ForegroundColor Cyan
+    Write-Host "  [1] low  [2] normal  [3] high  [4] critical"
     $prioritySelection = Read-Host "Selecciona prioridad (1-4, default: 2)"
     switch ($prioritySelection) {
         "1" { $Priority = "low" }
-        "2" { $Priority = "normal" }
         "3" { $Priority = "high" }
         "4" { $Priority = "critical" }
         default { $Priority = "normal" }
     }
+    Write-Host "  OK Prioridad: $Priority" -ForegroundColor Green
     
-    Write-Host "  ✓ Prioridad: $Priority" -ForegroundColor Green
-    
-    # Título y cuerpo
+    # Titulo y cuerpo
     Write-Host ""
-    $Title = Read-Host "Título (default: 'Notificación de prueba')"
-    if ([string]::IsNullOrEmpty($Title)) { $Title = "Notificación de prueba" }
+    $inputTitle = Read-Host "Titulo (Enter para default)"
+    if (-not [string]::IsNullOrEmpty($inputTitle)) { $Title = $inputTitle }
     
-    $Body = Read-Host "Cuerpo (default: 'Enviada desde script')"
-    if ([string]::IsNullOrEmpty($Body)) { $Body = "Enviada desde script" }
-    
-    Write-Host "  ✓ Título: $Title" -ForegroundColor Green
-    Write-Host "  ✓ Cuerpo: $Body" -ForegroundColor Green
+    $inputBody = Read-Host "Cuerpo (Enter para default)"
+    if (-not [string]::IsNullOrEmpty($inputBody)) { $Body = $inputBody }
 }
 
 Write-Host ""
 
-# Si no se proporciona UserId, buscar el usuario debug
+# Si no hay UserId, buscar debug user
 if ([string]::IsNullOrEmpty($UserId)) {
     Write-Host "Buscando usuario debug..." -ForegroundColor Yellow
     
     try {
-        $profilesUrl = "$SupabaseUrl/rest/v1/profiles?email=eq.debug@debug.com&select=id,nombre,email"
-        $profiles = Invoke-RestMethod -Uri $profilesUrl -Method GET -Headers ($Headers + @{"Accept-Profile" = "worker"})
+        $uri = New-Object System.UriBuilder "$SupabaseUrl/rest/v1/profiles"
+        $uri.Query = 'email=eq.debug@debug.com&select=id,nombre,email'
+        $profiles = Invoke-RestMethod -Uri $uri.Uri -Method GET -Headers ($Headers + @{"Accept-Profile" = "worker"})
         
-        if ($profiles -and $profiles.Count -gt 0) {
-            $UserId = $profiles[0].id
-            Write-Host "  ✓ Usuario encontrado: $($profiles[0].nombre)" -ForegroundColor Green
-        } else {
-            Write-Host "  ✗ No se encontro usuario debug@debug.com" -ForegroundColor Red
-            Write-Host ""
-            Write-Host "Usuarios disponibles:" -ForegroundColor Yellow
-            
-            $allProfiles = Invoke-RestMethod -Uri "$SupabaseUrl/rest/v1/profiles?select=id,nombre,email&limit=10" -Method GET -Headers ($Headers + @{"Accept-Profile" = "worker"})
-            foreach ($p in $allProfiles) {
-                Write-Host "  - $($p.nombre) <$($p.email)>" -ForegroundColor Gray
-            }
-            
-            Write-Host ""
-            Write-Host "Uso: .\send-test-notification.ps1 -UserId <uuid> -Interactive" -ForegroundColor Yellow
+        if ($null -eq $profiles -or $profiles.Count -eq 0) {
+            Write-Host "  No se encontro debug@debug.com" -ForegroundColor Red
+            Write-Host "  Usa -Interactive para seleccionar usuario" -ForegroundColor Yellow
             exit 1
         }
-    } catch {
-        Write-Host "  Error buscando usuarios: $_" -ForegroundColor Red
+        
+        $UserId = $profiles[0].id
+        Write-Host "  OK Usuario: $($profiles[0].nombre)" -ForegroundColor Green
+    }
+    catch {
+        Write-Host "  Error: $_" -ForegroundColor Red
         exit 1
     }
 }
 
-# Validar que UserId es un UUID valido
-if (-not ($UserId -match "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) {
-    Write-Host "Error: UserId no es un UUID valido: $UserId" -ForegroundColor Red
+# Validar UUID
+$uuidPattern = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+if (-not ($UserId -match $uuidPattern)) {
+    Write-Host "Error: UserId no es UUID valido: $UserId" -ForegroundColor Red
     exit 1
 }
 
-Write-Host "Enviando notificación:" -ForegroundColor Yellow
+Write-Host ""
+Write-Host "Enviando notificacion:" -ForegroundColor Yellow
 Write-Host "  Destinatario: $UserId"
-Write-Host "  Título: $Title"
+Write-Host "  Titulo: $Title"
 Write-Host "  Cuerpo: $Body"
 Write-Host "  Prioridad: $Priority"
 Write-Host "  Canales: $Channels"
-Write-Host "  Categoría: $Category"
 Write-Host ""
 
-# Convertir string de canales a array
+# Convertir canales a array
 $channelsArray = @($Channels -split ',' | ForEach-Object { $_.Trim() })
 
-# Insertar directamente en la tabla notifications
+# Crear payload para la Edge Function
 $notification = @{
     recipient_id = $UserId
     title = $Title
@@ -190,30 +151,54 @@ $notification = @{
     priority = $Priority
     category = $Category
     channels = $channelsArray
-    status = "sent"
     source = "manual"
     source_ref = "test-script"
 }
 
+$jsonBody = $notification | ConvertTo-Json
+
 try {
-    $insertUrl = "$SupabaseUrl/rest/v1/notifications"
-    $result = Invoke-RestMethod -Uri $insertUrl -Method POST -Headers ($Headers + @{"Content-Profile" = "notifications"}) -Body $jsonBody
+    # Llamar a la Edge Function notify (NO insertar directamente)
+    $notifyUrl = "$SupabaseUrl/functions/v1/notify"
+    Write-Host "Llamando Edge Function: $notifyUrl" -ForegroundColor Gray
+    
+    $result = Invoke-RestMethod -Uri $notifyUrl -Method POST -Headers $Headers -Body $jsonBody
     
     Write-Host ""
-    Write-Host "Notificacion enviada exitosamente!" -ForegroundColor Green
-    Write-Host "  ID: $($result.id)"
-    Write-Host "  Created: $($result.created_at)"
+    Write-Host "Notificacion enviada!" -ForegroundColor Green
+    Write-Host "  Success: $($result.success)"
+    Write-Host "  Notification ID: $($result.notification_id)"
     
-} catch {
-    Write-Host ""
-    Write-Host "Error al enviar notificacion:" -ForegroundColor Red
-    Write-Host "  $_" -ForegroundColor Red
-    
-    if ($_.Exception.Response) {
-        $reader = New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream())
-        $responseBody = $reader.ReadToEnd()
-        Write-Host "  Response: $responseBody" -ForegroundColor Red
+    if ($result.channel_results) {
+        Write-Host "  Resultados por canal:" -ForegroundColor Cyan
+        foreach ($cr in $result.channel_results) {
+            $statusColor = if ($cr.status -eq "sent" -or $cr.status -eq "delivered") { "Green" } else { "Yellow" }
+            Write-Host "    - $($cr.channel): $($cr.status)" -ForegroundColor $statusColor
+            if ($cr.error) {
+                # Mensajes amigables para errores comunes
+                $friendlyError = $cr.error
+                if ($cr.error -match "No push tokens|no tokens|not registered") {
+                    $friendlyError = "No hay dispositivos registrados para push (el usuario debe abrir la app)"
+                }
+                Write-Host "      $friendlyError" -ForegroundColor Yellow
+            }
+        }
     }
+}
+catch {
+    $errorMsg = $_.ToString()
+    
+    # Detectar errores de conexion
+    if ($errorMsg -match "Unable to connect|Connection refused|No such host") {
+        Write-Host ""
+        Write-Host "Error de conexion:" -ForegroundColor Red
+        Write-Host "  Las Edge Functions no estan corriendo." -ForegroundColor Yellow
+        Write-Host "  Ejecuta: supabase functions serve --env-file supabase/.env.local" -ForegroundColor Cyan
+        exit 1
+    }
+    
+    Write-Host "Error al enviar:" -ForegroundColor Red
+    Write-Host "  $errorMsg" -ForegroundColor Red
     exit 1
 }
 
