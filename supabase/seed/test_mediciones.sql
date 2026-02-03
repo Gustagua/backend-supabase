@@ -115,14 +115,14 @@ BEGIN
   
   -- Si no existe propiedad exterior o cubierta, crearlas
   IF v_prop_exterior IS NULL THEN
-    INSERT INTO pileteria.propiedades (codigo, nombre, descripcion, icono, activo)
-    VALUES ('exterior', 'Exterior', 'Piscina al aire libre', 'wb_sunny', true)
+    INSERT INTO pileteria.propiedades (codigo, nombre, descripcion, activo)
+    VALUES ('exterior', 'Exterior', 'Piscina al aire libre', true)
     RETURNING id INTO v_prop_exterior;
   END IF;
   
   IF v_prop_cubierta IS NULL THEN
-    INSERT INTO pileteria.propiedades (codigo, nombre, descripcion, icono, activo)
-    VALUES ('cubierta', 'Cubierta', 'Piscina techada/interior', 'roofing', true)
+    INSERT INTO pileteria.propiedades (codigo, nombre, descripcion, activo)
+    VALUES ('cubierta', 'Cubierta', 'Piscina techada/interior', true)
     RETURNING id INTO v_prop_cubierta;
   END IF;
 
