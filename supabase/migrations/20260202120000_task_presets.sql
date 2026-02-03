@@ -35,7 +35,7 @@ CREATE INDEX task_preset_items_tarea_idx ON pileteria.task_preset_items(tarea_id
 CREATE TRIGGER task_presets_updated_at
   BEFORE UPDATE ON pileteria.task_presets
   FOR EACH ROW
-  EXECUTE FUNCTION pileteria.update_updated_at_column();
+  EXECUTE FUNCTION update_updated_at_column();
 
 -- Seed: Preset básico de ejemplo
 INSERT INTO pileteria.task_presets (nombre, descripcion) VALUES

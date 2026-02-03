@@ -197,7 +197,7 @@ Write-Host ""
 # PASO 2: Crear usuario de debug (ANTES de los seeds)
 # ----------------------------------------------------------------------------
 if (-not $NoDebugUser) {
-    Write-Step "2/5" "Creando usuario de debug..."
+    Write-Step "2/5" "Creando usuario de debug y asignando roles..."
     Write-Info "Email: $DEBUG_EMAIL"
     Write-Info "Password: $DEBUG_PASSWORD"
     
@@ -220,11 +220,61 @@ if (-not $NoDebugUser) {
             -Headers $headers `
             -Body $body
         
-        Write-Success "Usuario creado (ID: $($response.id))"
+        $userId = $response.id
+        Write-Success "Usuario creado (ID: $userId)"
+        
+        # Crear perfil del trabajador
+        Write-Info "Creando perfil de trabajador..."
+        @"
+INSERT INTO worker.profiles (id, nombre, apellido, email)
+VALUES ('$userId', 'Debug', 'User', '$DEBUG_EMAIL')
+ON CONFLICT (id) DO NOTHING;
+"@ | docker exec -i $DB_CONTAINER psql -U postgres -d postgres 2>&1 | Out-Null
+        
+        # Asignar todos los roles
+        Write-Info "Asignando todos los roles..."
+        @"
+INSERT INTO worker.user_roles (user_id, role_id)
+SELECT '$userId', id FROM worker.roles WHERE activo = true
+ON CONFLICT (user_id, role_id) DO NOTHING;
+"@ | docker exec -i $DB_CONTAINER psql -U postgres -d postgres 2>&1 | Out-Null
+        
+        Write-Success "Todos los roles asignados al usuario debug"
+        
     } catch {
         $statusCode = $_.Exception.Response.StatusCode.value__
         if ($statusCode -eq 422) {
-            Write-Info "Usuario ya existe (ignorando)"
+            Write-Info "Usuario ya existe"
+            Write-Info "Obteniendo ID del usuario existente..."
+            
+            # Intentar obtener el usuario existente
+            try {
+                $listHeaders = @{
+                    "Authorization" = "Bearer $SERVICE_ROLE_KEY"
+                    "apikey" = $SERVICE_ROLE_KEY
+                }
+                
+                $users = Invoke-RestMethod `
+                    -Uri "$SUPABASE_URL/auth/v1/admin/users?email=$DEBUG_EMAIL" `
+                    -Method Get `
+                    -Headers $listHeaders
+                
+                if ($users -and $users.users.Count -gt 0) {
+                    $userId = $users.users[0].id
+                    Write-Info "Usuario encontrado (ID: $userId)"
+                    Write-Info "Asignando todos los roles..."
+                    
+                    # Asignar roles
+                    @"
+INSERT INTO worker.user_roles (user_id, role_id)
+SELECT '$userId', id FROM worker.roles WHERE activo = true
+ON CONFLICT (user_id, role_id) DO NOTHING;
+"@ | docker exec -i $DB_CONTAINER psql -U postgres -d postgres 2>&1 | Out-Null
+                    Write-Success "Todos los roles asignados al usuario debug"
+                }
+            } catch {
+                Write-Err "No se pudo obtener el usuario existente: $_"
+            }
         } else {
             Write-Err "Error creando usuario: $_"
         }
