@@ -13,23 +13,15 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, SupabaseClient } from "jsr:@supabase/supabase-js@2";
-import { Channel } from "../_shared/notification-types.ts";
+import { 
+  Channel, 
+  NotificationConfig, 
+  NotificationRule 
+} from "../_shared/notification-types.ts";
 
 // ============================================================================
 // TYPES
 // ============================================================================
-
-interface NotificationRule {
-  dias_atraso_min: number;
-  dias_atraso_max: number | null;
-  destinatarios: ('piletero' | 'supervisor' | 'admin')[];
-  canales: Channel[];
-}
-
-interface NotificationConfig {
-  enabled: boolean;
-  reglas: NotificationRule[];
-}
 
 interface TestResult {
   success: boolean;

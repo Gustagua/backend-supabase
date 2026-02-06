@@ -76,7 +76,10 @@ export interface NotificationConfig {
   reglas: NotificationRule[];
 }
 
-// Tarea atrasada con configuración de notificación
+// Tarea atrasada retornada por pileteria.get_tareas_atrasadas()
+//
+// Campos planos (no usa NotificationConfig wrapper) porque la función SQL
+// retorna los campos de notificación directamente desde task_notification_config.
 export interface OverdueTask {
   tarea_piscina_id: number;
   tarea_id: number;
@@ -90,7 +93,11 @@ export interface OverdueTask {
   ultima_ejecucion: string | null;
   dias_atraso: number;
   prioridad: number | null;
-  notificacion_config: NotificationConfig;
+  // Campos de notificación (planos, desde task_notification_config)
+  notificacion_enabled: boolean;
+  notificacion_reglas: NotificationRule[];
+  repetir_cada_horas: number;
+  // Destinatarios pre-calculados por la función SQL
   piletero_ids: string[];
   supervisor_ids: string[];
   admin_ids: string[];
