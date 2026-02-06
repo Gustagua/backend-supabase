@@ -13,7 +13,7 @@
  *              3-6 días → piletero + supervisor por inapp + whatsapp
  *              7+ días  → todos por inapp + whatsapp + email
  * 
- * Anti-spam: usa `repetir_cada_horas` (configurable por tarea, default 24h).
+ * Anti-spam: usa `repetir_cada_horas` por regla de escalamiento (null = solo una vez).
  * 
  * Usa la función SQL pileteria.get_tareas_atrasadas() que lee de
  * notifications.task_notification_config y solo hace join para nombres.
@@ -200,23 +200,32 @@ async function checkOverdueTasks(): Promise<WorkerResult> {
       continue;
     }
     
-    // Anti-spam: usar repetir_cada_horas de la config de la tarea (default 24h)
-    const cooldownHours = task.repetir_cada_horas ?? 24;
+    // Anti-spam: leer repetir_cada_horas desde la regla aplicable.
+    // null = notificar solo una vez (no re-notificar).
+    const cooldownHours = regla.repetir_cada_horas;
     
     // Enviar a cada destinatario
     for (const recipientId of recipientIds) {
-      // Verificar que no hayamos notificado recientemente
-      const recentlyNotified = await wasRecentlyNotified(
-        supabase,
-        recipientId,
-        task.tarea_piscina_id,
-        cooldownHours
-      );
-      
-      if (recentlyNotified) {
-        console.log(`Skipping: recently notified ${recipientId} for task ${task.tarea_piscina_id} (cooldown ${cooldownHours}h)`);
-        notificationsSkipped++;
-        continue;
+      // Verificar cooldown de re-notificación
+      if (cooldownHours === null || cooldownHours === undefined) {
+        // Solo una vez: si ya se notificó alguna vez para esta tarea, skip
+        const everNotified = await wasRecentlyNotified(
+          supabase, recipientId, task.tarea_piscina_id, 999999
+        );
+        if (everNotified) {
+          console.log(`Skipping: already notified ${recipientId} for task ${task.tarea_piscina_id} (solo una vez)`);
+          notificationsSkipped++;
+          continue;
+        }
+      } else {
+        const recentlyNotified = await wasRecentlyNotified(
+          supabase, recipientId, task.tarea_piscina_id, cooldownHours
+        );
+        if (recentlyNotified) {
+          console.log(`Skipping: recently notified ${recipientId} for task ${task.tarea_piscina_id} (cooldown ${cooldownHours}h)`);
+          notificationsSkipped++;
+          continue;
+        }
       }
       
       try {

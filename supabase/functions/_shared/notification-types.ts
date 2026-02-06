@@ -68,6 +68,8 @@ export interface NotificationRule {
   dias_atraso_max: number | null;
   destinatarios: RecipientRole[];
   canales: Channel[];
+  /** Horas entre re-notificaciones. null = notificar solo una vez. */
+  repetir_cada_horas?: number | null;
 }
 
 // Configuración completa de notificaciones de una tarea
@@ -96,7 +98,6 @@ export interface OverdueTask {
   // Campos de notificación (planos, desde task_notification_config)
   notificacion_enabled: boolean;
   notificacion_reglas: NotificationRule[];
-  repetir_cada_horas: number;
   // Destinatarios pre-calculados por la función SQL
   piletero_ids: string[];
   supervisor_ids: string[];
