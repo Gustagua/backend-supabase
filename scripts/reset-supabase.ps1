@@ -107,8 +107,14 @@ function Invoke-SqlFile {
     }
     
     try {
-        Get-Content $FilePath -Raw | docker exec -i $DB_CONTAINER psql -U postgres -d postgres
-        return $LASTEXITCODE -eq 0
+        # Copiar archivo al contenedor y ejecutar con psql -f para preservar UTF-8
+        # (PowerShell pipe corrompe bytes no-ASCII al pasar por stdin)
+        $containerPath = "/tmp/$(Split-Path $FilePath -Leaf)"
+        docker cp $FilePath "${DB_CONTAINER}:${containerPath}" 2>$null
+        docker exec -e PGCLIENTENCODING=UTF8 $DB_CONTAINER psql -U postgres -d postgres -f $containerPath
+        $exitCode = $LASTEXITCODE
+        docker exec $DB_CONTAINER rm -f $containerPath 2>$null
+        return $exitCode -eq 0
     } catch {
         Write-Err "Error ejecutando SQL: $_"
         return $false
