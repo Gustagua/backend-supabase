@@ -1,5 +1,24 @@
-# send-test-notification.ps1 - Envia notificacion de prueba
-# Uso: .\send-test-notification.ps1 [-Interactive] [-Channels inapp,push]
+# =============================================================================
+# Script: send-test-notification.ps1
+# Descripcion: Envia una notificacion de prueba a un usuario (via Edge Function)
+# =============================================================================
+#
+# MODOS DE USO:
+#
+#   Interactivo (default si no se pasa -UserId):
+#     .\send-test-notification.ps1
+#     .\send-test-notification.ps1 -Interactive
+#
+#   Directo (debug@debug.com por defecto):
+#     .\send-test-notification.ps1 -UserId <uuid>
+#     .\send-test-notification.ps1 -UserId <uuid> -Channels "inapp,push" -Priority high
+#
+#   Para tests automatizados usar: .\test-notifications.ps1
+#
+# REQUISITOS:
+#   - Supabase local corriendo: supabase start
+#   - Edge Functions corriendo: supabase functions serve --env-file supabase/.env.local
+# =============================================================================
 
 param(
     [string]$UserId = "",
@@ -26,6 +45,16 @@ $Headers = @{
 }
 
 Write-Host "=== SEND TEST NOTIFICATION ===" -ForegroundColor Cyan
+
+# Si no se proporciona UserId ni -Interactive, preguntar al usuario
+if (-not $Interactive -and [string]::IsNullOrEmpty($UserId)) {
+    Write-Host ""
+    Write-Host "No se proporcionó UserId. ¿Modo interactivo? (S/n): " -NoNewline -ForegroundColor Yellow
+    $answer = Read-Host
+    if ($answer -ne 'n' -and $answer -ne 'N') {
+        $Interactive = $true
+    }
+}
 
 # Modo interactivo
 if ($Interactive) {
