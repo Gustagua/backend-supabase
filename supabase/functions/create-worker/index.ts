@@ -1,11 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
-};
+import { corsHeaders, handleCors, jsonResponse, errorResponse } from "../_shared/cors.ts";
 
 interface CreateWorkerPayload {
   email: string;
@@ -25,26 +20,19 @@ interface CreateWorkerResponse {
 
 Deno.serve(async (req: Request) => {
   // Handle CORS preflight
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
+  const corsResponse = handleCors(req);
+  if (corsResponse) return corsResponse;
 
   try {
     // Verificar método
     if (req.method !== "POST") {
-      return new Response(
-        JSON.stringify({ success: false, error: "Method not allowed" }),
-        { status: 405, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return errorResponse("Method not allowed", 405);
     }
 
     // Obtener auth token del usuario que hace la petición
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) {
-      return new Response(
-        JSON.stringify({ success: false, error: "No authorization header" }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return errorResponse("No authorization header", 401);
     }
 
     // Verificar que el usuario tenga permisos (admin)
@@ -56,10 +44,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: { user }, error: userError } = await userClient.auth.getUser();
     if (userError || !user) {
-      return new Response(
-        JSON.stringify({ success: false, error: "Invalid token" }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return errorResponse("Invalid token", 401);
     }
 
     // Verificar que sea admin (o supervisor)
@@ -71,10 +56,7 @@ Deno.serve(async (req: Request) => {
     
     // Validaciones básicas
     if (!payload.email || !payload.password || !payload.nombre) {
-      return new Response(
-        JSON.stringify({ success: false, error: "email, password y nombre son requeridos" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return errorResponse("email, password y nombre son requeridos", 400);
     }
 
     // Cliente admin con service_role para crear usuarios
@@ -92,10 +74,7 @@ Deno.serve(async (req: Request) => {
     });
 
     if (authError || !authData.user) {
-      return new Response(
-        JSON.stringify({ success: false, error: authError?.message ?? "Error creando usuario" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return errorResponse(authError?.message ?? "Error creando usuario", 400);
     }
 
     const newUserId = authData.user.id;
@@ -116,10 +95,7 @@ Deno.serve(async (req: Request) => {
     if (profileError) {
       // Si falla el perfil, intentar eliminar el usuario de auth
       await adminClient.auth.admin.deleteUser(newUserId);
-      return new Response(
-        JSON.stringify({ success: false, error: `Error creando perfil: ${profileError.message}` }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return errorResponse(`Error creando perfil: ${profileError.message}`, 400);
     }
 
     // 3. Asignar roles si se especificaron
@@ -164,16 +140,10 @@ Deno.serve(async (req: Request) => {
       user_id: newUserId,
     };
 
-    return new Response(
-      JSON.stringify(response),
-      { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return jsonResponse(response);
 
   } catch (error) {
     console.error("Error en create-worker:", error);
-    return new Response(
-      JSON.stringify({ success: false, error: String(error) }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return errorResponse(String(error), 500);
   }
 });
