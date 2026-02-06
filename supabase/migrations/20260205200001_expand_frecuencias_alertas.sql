@@ -15,14 +15,10 @@
 -- 8. Migrar datos bisemanal → cada_x_semanas
 -- =============================================================================
 
--- =============================================================================
--- PARTE 1: EXPANDIR ENUM tipo_frecuencia
--- =============================================================================
--- Agregar nuevos valores al enum existente
-
-ALTER TYPE pileteria.tipo_frecuencia ADD VALUE IF NOT EXISTS 'cada_x_dias';
-ALTER TYPE pileteria.tipo_frecuencia ADD VALUE IF NOT EXISTS 'cada_x_semanas';
-ALTER TYPE pileteria.tipo_frecuencia ADD VALUE IF NOT EXISTS 'cada_x_meses';
+-- PARTE 1: Los nuevos valores de enum (cada_x_dias, cada_x_semanas, cada_x_meses)
+-- se agregan en la migración anterior 20260205200000_expand_enum_frecuencia.sql
+-- porque ALTER TYPE ADD VALUE no se puede usar en la misma transacción
+-- donde se referencian los nuevos valores (limitación de PostgreSQL).
 
 -- NOTA: No se puede eliminar 'bisemanal' de un enum en Postgres.
 -- Se migran los datos y se documenta que 'bisemanal' está deprecado.
