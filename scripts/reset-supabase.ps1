@@ -35,8 +35,14 @@ $ErrorActionPreference = "Stop"
 # ============================================================================
 
 # Supabase local URLs (defaults de CLI)
-$SUPABASE_URL = "http://localhost:54321"
+# Usar 127.0.0.1 evita problemas de resolucion local en algunos entornos Windows.
+$SUPABASE_URL = "http://127.0.0.1:54321"
 $SUPABASE_DB_URL = "postgresql://postgres:postgres@localhost:54322/postgres"
+
+# Reintentos para checks de salud y comandos sensibles a reinicios transitorios.
+$HEALTH_MAX_RETRIES = 24
+$HEALTH_RETRY_SECONDS = 5
+$DB_RESET_MAX_ATTEMPTS = 2
 
 # Service Role Key (default de Supabase CLI local)
 $SERVICE_ROLE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU"
@@ -96,6 +102,26 @@ function Test-SupabaseRunning {
     } catch {
         return $false
     }
+}
+
+function Wait-SupabaseHealthy {
+    param(
+        [int]$MaxRetries = $HEALTH_MAX_RETRIES,
+        [int]$RetrySeconds = $HEALTH_RETRY_SECONDS
+    )
+
+    for ($i = 1; $i -le $MaxRetries; $i++) {
+        if (Test-SupabaseRunning) {
+            return $true
+        }
+
+        if ($i -lt $MaxRetries) {
+            Write-Info "Esperando salud de Auth ($i/$MaxRetries)..."
+            Start-Sleep -Seconds $RetrySeconds
+        }
+    }
+
+    return $false
 }
 
 function Invoke-SqlFile {
@@ -162,7 +188,7 @@ Write-Host ""
 # ----------------------------------------------------------------------------
 Write-Step "0/5" "Verificando Supabase CLI..."
 
-if (-not (Test-SupabaseRunning)) {
+if (-not (Wait-SupabaseHealthy)) {
     Write-Err "Supabase no esta corriendo en $SUPABASE_URL"
     Write-Host ""
     Write-Host "Inicia Supabase primero:" -ForegroundColor Yellow
@@ -182,11 +208,27 @@ if (-not $SeedOnly) {
     
     Push-Location $RootDir
     try {
-        # supabase db reset aplica migraciones automaticamente
-        # y ejecuta seed.sql si existe
-        supabase db reset --no-seed
-        
-        if ($LASTEXITCODE -ne 0) {
+        $resetOk = $false
+
+        for ($attempt = 1; $attempt -le $DB_RESET_MAX_ATTEMPTS; $attempt++) {
+            # supabase db reset aplica migraciones automaticamente
+            # y ejecuta seed.sql si existe
+            supabase db reset --no-seed
+
+            if ($LASTEXITCODE -eq 0) {
+                $resetOk = $true
+                break
+            }
+
+            if ($attempt -lt $DB_RESET_MAX_ATTEMPTS) {
+                Write-Err "Intento $attempt/$DB_RESET_MAX_ATTEMPTS fallo en supabase db reset"
+                Write-Info "Reintentando tras esperar salud de servicios..."
+                Wait-SupabaseHealthy | Out-Null
+                Start-Sleep -Seconds 5
+            }
+        }
+
+        if (-not $resetOk) {
             Write-Err "Error en supabase db reset"
             exit 1
         }
