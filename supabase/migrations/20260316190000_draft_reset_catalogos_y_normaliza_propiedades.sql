@@ -134,32 +134,30 @@ INSERT INTO tmp_prop_alias (alias_code, canon_code) VALUES
 CREATE TEMP TABLE tmp_prop_canon (
   codigo TEXT PRIMARY KEY,
   nombre TEXT NOT NULL,
-  descripcion TEXT,
-  icono TEXT
+  descripcion TEXT
 ) ON COMMIT DROP;
 
-INSERT INTO tmp_prop_canon (codigo, nombre, descripcion, icono) VALUES
-  ('pileta', 'Pileta', 'Propiedad base para piletas tratadas', 'pool'),
-  ('cloracion_salina', 'Cloracion salina', 'Pileta con clorador salino', 'settings'),
-  ('climatizada', 'Climatizada', 'Pileta con sistema de climatizacion', 'thermostat'),
-  ('cerrada', 'Cerrada', 'Pileta fuera de servicio temporalmente', 'do_not_disturb_on'),
-  ('infantil', 'Infantil', 'Pileta para ninos', 'child_care'),
-  ('suite', 'Suite', 'Pileta de uso privado o premium', 'star'),
-  ('fuente', 'Fuente', 'Fuente o espejo de agua ornamental', 'water'),
-  ('canaleton', 'Canaleton', 'Pileta con rebalse tipo canaleton', 'view_stream'),
-  ('cubierta', 'Cubierta', 'Pileta techada/interior', 'roofing'),
-  ('exterior', 'Exterior', 'Pileta al aire libre', 'wb_sunny'),
-  ('jacuzzi', 'Jacuzzi/Spa', 'Hidromasaje o spa', 'hot_tub');
+INSERT INTO tmp_prop_canon (codigo, nombre, descripcion) VALUES
+  ('pileta', 'Pileta', 'Propiedad base para piletas tratadas'),
+  ('cloracion_salina', 'Cloracion salina', 'Pileta con clorador salino'),
+  ('climatizada', 'Climatizada', 'Pileta con sistema de climatizacion'),
+  ('cerrada', 'Cerrada', 'Pileta fuera de servicio temporalmente'),
+  ('infantil', 'Infantil', 'Pileta para ninos'),
+  ('suite', 'Suite', 'Pileta de uso privado o premium'),
+  ('fuente', 'Fuente', 'Fuente o espejo de agua ornamental'),
+  ('canaleton', 'Canaleton', 'Pileta con rebalse tipo canaleton'),
+  ('cubierta', 'Cubierta', 'Pileta techada/interior'),
+  ('exterior', 'Exterior', 'Pileta al aire libre'),
+  ('jacuzzi', 'Jacuzzi/Spa', 'Hidromasaje o spa');
 
 -- Upsert de propiedades canonicas.
-INSERT INTO pileteria.propiedades (codigo, nombre, descripcion, icono, activo)
-SELECT c.codigo, c.nombre, c.descripcion, c.icono, true
+INSERT INTO pileteria.propiedades (codigo, nombre, descripcion, activo)
+SELECT c.codigo, c.nombre, c.descripcion, true
 FROM tmp_prop_canon c
 ON CONFLICT (codigo) DO UPDATE
 SET
   nombre = EXCLUDED.nombre,
   descripcion = EXCLUDED.descripcion,
-  icono = EXCLUDED.icono,
   activo = true,
   updated_at = NOW();
 
