@@ -16,9 +16,9 @@ BEGIN;
 -- Evita bloqueos por FK: reporte_items referencia stock.items con ON DELETE RESTRICT.
 DELETE FROM pileteria.reporte_items;
 
-TRUNCATE TABLE stock.items RESTART IDENTITY;
-TRUNCATE TABLE stock.marcas RESTART IDENTITY;
-TRUNCATE TABLE stock.categorias RESTART IDENTITY;
+DELETE FROM stock.items;
+DELETE FROM stock.marcas;
+DELETE FROM stock.categorias;
 
 -- Categorias legacy esperadas (normalizadas, sin duplicados).
 INSERT INTO stock.categorias (id, nombre, descripcion, orden, activo)
