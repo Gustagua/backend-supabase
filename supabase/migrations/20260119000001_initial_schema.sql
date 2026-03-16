@@ -25,7 +25,7 @@ COMMENT ON SCHEMA audit IS 'Logs de auditoría separados de la lógica de negoci
 -- PARTE 2: EXTENSIONES
 -- =============================================================================
 
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- =============================================================================
 -- PARTE 3: TIPOS ENUMERADOS
@@ -115,7 +115,7 @@ COMMENT ON TABLE worker.user_roles IS 'Qué roles tiene cada trabajador';
 
 -- Cuentas de clientes
 CREATE TABLE clients.cuentas (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tipo clients.tipo_cuenta NOT NULL DEFAULT 'individual',
   nombre TEXT NOT NULL,
   razon_social TEXT,
@@ -137,7 +137,7 @@ CREATE INDEX clients_cuentas_activo_idx ON clients.cuentas(activo) WHERE activo 
 
 -- Usuarios de cuenta (para empresas con múltiples usuarios)
 CREATE TABLE clients.cuenta_usuarios (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   cuenta_id UUID NOT NULL REFERENCES clients.cuentas(id) ON DELETE CASCADE,
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   es_titular BOOLEAN NOT NULL DEFAULT false,

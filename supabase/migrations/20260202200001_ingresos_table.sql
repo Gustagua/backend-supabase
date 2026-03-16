@@ -6,7 +6,7 @@
 
 -- Tabla de ingresos (visitas de pileteros)
 CREATE TABLE IF NOT EXISTS pileteria.ingresos (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   visita_id UUID NOT NULL,  -- Agrupa entrada con su salida correspondiente
   piletero_id UUID NOT NULL REFERENCES worker.profiles(id) ON DELETE RESTRICT,
   cuenta_id UUID NOT NULL REFERENCES clients.cuentas(id) ON DELETE RESTRICT,
