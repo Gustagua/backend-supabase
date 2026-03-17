@@ -69,6 +69,13 @@ Deno.serve(async (req) => {
   }
 
   try {
+    logInfo('sign-upload request received', {
+      event: 'sign_upload_request_received',
+      has_authorization_header: Boolean(req.headers.get('Authorization')),
+      has_claim_sub_header: Boolean(req.headers.get('x-jwt-claim-sub')),
+      content_length: req.headers.get('content-length') ?? null,
+    });
+
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const uploadRequest = normalizeRequest(req, body);
     const user = await authenticateRequest(req);
@@ -109,6 +116,8 @@ Deno.serve(async (req) => {
     const status =
       message === 'Missing auth' || message === 'Auth fail'
         ? 401
+        : message === 'Missing supabase env'
+          ? 500
         : message === 'Missing filename or files'
           ? 400
           : 500;
