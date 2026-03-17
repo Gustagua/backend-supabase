@@ -31,10 +31,10 @@ class LegacyDatabaseConnection:
         """Conectar a Supabase (BD vieja - GMGustagua)"""
         try:
             self.client = create_client(self.url, self.key)
-            print(f"✓ Conectado a Supabase (BD vieja GMGustagua): {self.url}")
+            print(f"[OK] Conectado a Supabase (BD vieja GMGustagua): {self.url}")
             return self.client
         except Exception as e:
-            print(f"✗ Error conectando a BD vieja Supabase: {e}")
+            print(f"[ERROR] Error conectando a BD vieja Supabase: {e}")
             raise
 
     def close(self):
@@ -100,10 +100,10 @@ class TargetDatabaseConnection:
         """Conectar a Supabase (BD nueva - gustagua)"""
         try:
             self.client = create_client(self.url, self.key)
-            print(f"✓ Conectado a Supabase (BD nueva gustagua): {self.url}")
+            print(f"[OK] Conectado a Supabase (BD nueva gustagua): {self.url}")
             return self.client
         except Exception as e:
-            print(f"✗ Error conectando a Supabase (BD nueva): {e}")
+            print(f"[ERROR] Error conectando a Supabase (BD nueva): {e}")
             raise
 
     def execute_query(self, schema: str, table: str, select: str = "*", filters=None):

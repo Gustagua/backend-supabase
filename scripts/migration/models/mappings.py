@@ -105,13 +105,19 @@ def transform_piletero_to_auth_and_profile(
     piletero: LegacyPiletero
 ) -> Tuple[str, TargetWorkerProfile, str]:
     """
-    Transformar piletero viejo → auth.user + worker.profile
-    Retorna: (user_id, profile, temp_password)
+    Transformar piletero viejo -> auth.user + worker.profile
+    Retorna: (user_id, profile, password)
     """
     user_id = str(uuid.uuid4())
 
-    # Generar contraseña temporal
-    temp_password = secrets.token_urlsafe(16)
+    # Usar contraseña real del piletero de BD vieja
+    # Asegurar mínimo 6 caracteres (requisito Supabase Auth)
+    raw_password = piletero.contrasenapiletero or ""
+    if len(raw_password) < 6:
+        # Padear con caracteres si es muy corta
+        password = (raw_password + "123456")[:6] if raw_password else secrets.token_urlsafe(16)
+    else:
+        password = raw_password
 
     profile = TargetWorkerProfile(
         id=user_id,
@@ -128,7 +134,7 @@ def transform_piletero_to_auth_and_profile(
         created_at=datetime.now()
     )
 
-    return user_id, profile, temp_password
+    return user_id, profile, password
 
 
 def transform_pileta_to_piscina(
@@ -203,6 +209,8 @@ def transform_reporte_to_nuevo(
         client_local_id=f"legacy_{reporte.idreporte}",
         metadata={
             "legacy_id_reporte": reporte.idreporte,
+            "legacy_id_piletero": reporte.idpiletero,
+            "legacy_id_revisor": reporte.revisor,
             "porcentaje_produccion": reporte.porcentajeproduccion,
             "barre_fondo": reporte.barrefondobool,
             "fecha_revision": reporte.fecharevision.isoformat() if reporte.fecharevision else None,

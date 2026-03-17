@@ -123,7 +123,7 @@ class TargetReporte(BaseModel):
 class TargetReporteMedicion(BaseModel):
     """pileteria.reporte_mediciones - Medición en reporte"""
     id: Optional[int] = None
-    reporte_id: int
+    reporte_id: Optional[int] = None  # Se asigna después de insertar reporte
     medicion_tipo_id: int
     valor_decimal: float
     estado: Optional[str] = "ideal"
@@ -135,7 +135,7 @@ class TargetReporteMedicion(BaseModel):
 class TargetReporteItem(BaseModel):
     """pileteria.reporte_items - Producto usado en reporte"""
     id: Optional[int] = None
-    reporte_id: int
+    reporte_id: Optional[int] = None  # Se asigna después de insertar reporte
     item_id: int
     cantidad_usada: Optional[float] = None
     nombre_snapshot: Optional[str] = None
@@ -148,7 +148,7 @@ class TargetReporteItem(BaseModel):
 class TargetReporteImagen(BaseModel):
     """pileteria.reporte_imagenes - Imagen de reporte"""
     id: Optional[int] = None
-    reporte_id: int
+    reporte_id: Optional[int] = None  # Se asigna después de insertar reporte
     url: str
     created_at: Optional[datetime] = None
 
