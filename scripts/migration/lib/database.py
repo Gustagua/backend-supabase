@@ -135,12 +135,38 @@ class TargetDatabaseConnection:
         response = self.client.schema(schema).table(table).insert(data).execute()
         return response.data if response else []
 
+    def upsert(
+        self,
+        schema: str,
+        table: str,
+        data: list,
+        on_conflict: Optional[str] = None,
+        ignore_duplicates: bool = True,
+    ):
+        """Upsert de registros con clave de conflicto opcional"""
+        response = self.client.schema(schema).table(table).upsert(
+            data,
+            on_conflict=on_conflict,
+            ignore_duplicates=ignore_duplicates,
+        ).execute()
+        return response.data if response else []
+
     def update(self, schema: str, table: str, data: dict, filters: dict):
         """Actualizar registros"""
-        query = self.client.schema(schema).table(table)
+        query = self.client.schema(schema).table(table).update(data)
 
         for field, value in filters.items():
             query = query.eq(field, value)
 
-        response = query.update(data).execute()
+        response = query.execute()
+        return response.data if response else []
+
+    def delete(self, schema: str, table: str, filters: dict):
+        """Eliminar registros"""
+        query = self.client.schema(schema).table(table).delete()
+
+        for field, value in filters.items():
+            query = query.eq(field, value)
+
+        response = query.execute()
         return response.data if response else []

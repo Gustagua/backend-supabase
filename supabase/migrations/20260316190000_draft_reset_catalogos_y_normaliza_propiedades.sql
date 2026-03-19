@@ -1,6 +1,8 @@
 -- DRAFT MIGRATION (pendiente de aprobacion)
 -- Objetivo:
--- 1) Limpiar catalogos de stock inconsistentes y resembrar base legacy normalizada.
+-- 1) Limpiar catalogos de stock y resembrar con 7 items SIMPLIFICADOS (1 por tipo).
+--    TEMPORAL: hasta implementacion del modulo de stock completo.
+--    Ver docs/STOCK_SIMPLIFICADO.md para detalles de la decision.
 -- 2) Normalizar propiedades de pileteria (unificar codigos legacy/new) y su mapeo a mediciones.
 --
 -- IMPORTANTE:
@@ -31,17 +33,11 @@ VALUES
   (5, 'Clarificador', 'Clarificadores de agua', 5, true),
   (6, 'Antiespumante', 'Control de espuma', 6, true);
 
--- Marcas legacy esperadas (normalizadas, deduplicadas).
--- Nota: en origen venia "Sin Marca" repetida (id 1 e id 7).
+-- Una sola marca generica (temporal hasta modulo stock completo).
 INSERT INTO stock.marcas (id, nombre, descripcion, activo)
 OVERRIDING SYSTEM VALUE
 VALUES
-  (1, 'Sin Marca', 'Marca generica', true),
-  (2, 'Makintal', NULL, true),
-  (3, 'Nataclor', NULL, true),
-  (4, 'Bio Clean', NULL, true),
-  (5, 'Kushiro', NULL, true),
-  (6, 'Brasil', NULL, true);
+  (1, 'Sin Marca', 'Marca generica', true);
 
 DO $$
 DECLARE
@@ -55,7 +51,9 @@ BEGIN
     RAISE EXCEPTION 'No se encontraron unidades base (kg/L) en stock.unidades_medida';
   END IF;
 
-  -- Productos legacy esperados (normalizados).
+  -- Productos SIMPLIFICADOS: 7 items unicos (1 por tipo de producto).
+  -- TEMPORAL: hasta implementacion del modulo de stock completo.
+  -- El nombre del item ES la categoria para simplificar el selector en mobile/web.
   -- Criterio de unidad:
   -- - Solidos/granulados: kg
   -- - Liquidos/aditivos: L
@@ -74,15 +72,13 @@ BEGIN
   )
   OVERRIDING SYSTEM VALUE
   VALUES
-    (1, 1, 1, 'Sin Marca', v_kg, 'Comun', 'producto', true, '{"legacy_unidad_codigo": 0}', true, true),
-    (2, 2, 1, 'Sin Marca', v_kg, 'Tripleaccion', 'producto', true, '{"legacy_unidad_codigo": 0}', true, true),
-    (3, 2, 1, 'Sin Marca', v_kg, 'Granulado', 'producto', true, '{"legacy_unidad_codigo": 0}', true, true),
-    (4, 2, 1, 'Sin Marca', v_kg, 'A 90', 'producto', true, '{"legacy_unidad_codigo": 0}', true, true),
-    (5, 3, 1, 'Sin Marca', v_l,  'pH +', 'producto', true, '{"legacy_unidad_codigo": 1}', true, true),
-    (6, 3, 1, 'Sin Marca', v_l,  'pH -', 'producto', true, '{"legacy_unidad_codigo": 1}', true, true),
-    (7, 4, 1, 'Sin Marca', v_l,  'Comun', 'producto', true, '{"legacy_unidad_codigo": 1}', true, true),
-    (8, 5, 1, 'Sin Marca', v_l,  'Comun', 'producto', true, '{"legacy_unidad_codigo": 1}', true, true),
-    (9, 6, 1, 'Sin Marca', v_l,  'Comun', 'producto', true, '{"legacy_unidad_codigo": 3}', true, true);
+    (1, 1, 1, 'Sin Marca', v_kg, 'Sal',           'producto', true, '{"simplificado": true}', true, true),
+    (2, 2, 1, 'Sin Marca', v_kg, 'Cloro',         'producto', true, '{"simplificado": true}', true, true),
+    (3, 4, 1, 'Sin Marca', v_l,  'Alguicida',     'producto', true, '{"simplificado": true}', true, true),
+    (4, 3, 1, 'Sin Marca', v_l,  'pH +',          'producto', true, '{"simplificado": true}', true, true),
+    (5, 3, 1, 'Sin Marca', v_l,  'pH -',          'producto', true, '{"simplificado": true}', true, true),
+    (6, 6, 1, 'Sin Marca', v_l,  'Antiespumante', 'producto', true, '{"simplificado": true}', true, true),
+    (7, 5, 1, 'Sin Marca', v_l,  'Clarificador',  'producto', true, '{"simplificado": true}', true, true);
 END $$;
 
 -- Re-sincronizar secuencias identity luego de inserts explicitos.
