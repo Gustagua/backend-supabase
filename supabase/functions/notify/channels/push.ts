@@ -212,36 +212,49 @@ export class PushHandler extends BaseChannelHandler {
     const messageIds: string[] = [];
     const invalidTokens: string[] = [];
     
+    // Categorías que usan data-only push para permitir actualización in-place
+    // en el dispositivo (la app controla el ID de la notificación local).
+    const isDataOnly = payload.category === 'visitas';
+
     for (const token of pushTokens) {
       try {
+        const dataPayload = {
+          notification_id: notificationId.toString(),
+          category: payload.category || '',
+          action_url: payload.action_url || '',
+          priority: payload.priority || 'normal',
+          // Convertir data adicional a strings (FCM solo acepta strings)
+          ...(payload.data ? Object.fromEntries(
+            Object.entries(payload.data).map(([k, v]) => [k, String(v)])
+          ) : {}),
+          // Para data-only, incluir title/body en data para que la app los lea
+          ...(isDataOnly ? { title: payload.title, body: payload.body } : {}),
+        };
+
         const message = {
           message: {
             token: token,
-            notification: {
-              title: payload.title,
-              body: payload.body,
-            },
-            data: {
-              notification_id: notificationId.toString(),
-              category: payload.category || '',
-              action_url: payload.action_url || '',
-              priority: payload.priority || 'normal',
-              // Convertir data adicional a strings (FCM solo acepta strings)
-              ...(payload.data ? Object.fromEntries(
-                Object.entries(payload.data).map(([k, v]) => [k, String(v)])
-              ) : {}),
-            },
+            // Solo incluir notification key si NO es data-only
+            ...(isDataOnly ? {} : {
+              notification: {
+                title: payload.title,
+                body: payload.body,
+              },
+            }),
+            data: dataPayload,
             // Configuración específica de Android
             android: {
               priority: priorities.android,
-              notification: {
-                channel_id: 'gpg_push_channel',
-                click_action: 'FLUTTER_NOTIFICATION_CLICK',
-                ...(payload.priority === 'critical' ? {
-                  default_vibrate_timings: false,
-                  vibrate_timings: ['0.5s', '0.5s', '0.5s'],
-                } : {}),
-              },
+              ...(isDataOnly ? {} : {
+                notification: {
+                  channel_id: 'gpg_push_channel',
+                  click_action: 'FLUTTER_NOTIFICATION_CLICK',
+                  ...(payload.priority === 'critical' ? {
+                    default_vibrate_timings: false,
+                    vibrate_timings: ['0.5s', '0.5s', '0.5s'],
+                  } : {}),
+                },
+              }),
             },
             // Configuración específica de iOS/APNs
             apns: {
@@ -250,13 +263,19 @@ export class PushHandler extends BaseChannelHandler {
               },
               payload: {
                 aps: {
-                  alert: {
-                    title: payload.title,
-                    body: payload.body,
-                  },
-                  sound: payload.priority === 'critical' ? 'critical' : 'default',
-                  badge: 1,
-                  'mutable-content': 1,
+                  // Para data-only: no alert, solo content-available para despertar la app
+                  ...(isDataOnly ? {
+                    'content-available': 1,
+                    'mutable-content': 1,
+                  } : {
+                    alert: {
+                      title: payload.title,
+                      body: payload.body,
+                    },
+                    sound: payload.priority === 'critical' ? 'critical' : 'default',
+                    badge: 1,
+                    'mutable-content': 1,
+                  }),
                 },
               },
             },
