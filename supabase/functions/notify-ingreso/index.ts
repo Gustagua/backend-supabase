@@ -14,6 +14,8 @@
 
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient, SupabaseClient } from 'jsr:@supabase/supabase-js@2';
+import { NotificationPayload } from '../_shared/notification-types.ts';
+import { createAndSendNotification } from '../_shared/notify-service.ts';
 
 // ============================================================================
 // TYPES
@@ -323,48 +325,48 @@ async function handleIngreso(payload: IngresoPayload): Promise<WorkerResult> {
     body = `${horaEntrada} → ${hora} (${duracion})${emojis}${summaryText}`;
   }
 
-  // 4. Enviar a cada supervisor
+  // 4. Enviar a cada supervisor (directo, sin HTTP)
   const viewerUrl = `https://viewer.gustagua.com/hoteles/${payload.cuenta_id}?fecha=${today}`;
 
   for (const supervisorId of supervisors) {
     try {
-      const { error: invokeError } = await supabase.functions.invoke('notify', {
-        body: {
-          recipient_id: supervisorId,
-          title,
-          body,
-          priority: 'normal',
-          channels: ['push'],
-          category: 'visitas',
-          source: 'trigger:ingreso',
-          source_ref: sourceRef,
-          action_url: viewerUrl,
-          data: {
-            tipo: payload.tipo,
-            visita_id: payload.visita_id,
-            cuenta_id: payload.cuenta_id,
-            cuenta_nombre: payload.cuenta_nombre,
-            piletero_id: payload.piletero_id,
-            piletero_nombre: payload.piletero_nombre,
-            hora_entrada: entradaTimestamp
-              ? formatHora(entradaTimestamp)
-              : hora,
-            timestamp: payload.timestamp,
-            ...(poolSummary
-              ? { pool_summary: JSON.stringify(poolSummary) }
-              : {}),
-          },
+      const notifPayload: NotificationPayload = {
+        recipient_id: supervisorId,
+        title,
+        body,
+        priority: 'normal',
+        channels: ['push'],
+        category: 'visitas',
+        source: 'trigger:ingreso',
+        source_ref: sourceRef,
+        action_url: viewerUrl,
+        data: {
+          tipo: payload.tipo,
+          visita_id: payload.visita_id,
+          cuenta_id: payload.cuenta_id,
+          cuenta_nombre: payload.cuenta_nombre,
+          piletero_id: payload.piletero_id,
+          piletero_nombre: payload.piletero_nombre,
+          hora_entrada: entradaTimestamp
+            ? formatHora(entradaTimestamp)
+            : hora,
+          timestamp: payload.timestamp,
+          ...(poolSummary
+            ? { pool_summary: JSON.stringify(poolSummary) }
+            : {}),
         },
-      });
+      };
 
-      if (!invokeError) {
+      const result = await createAndSendNotification(supabase, notifPayload);
+
+      if (result.success) {
         notificationsSent++;
         console.log(
           `✓ Notified supervisor ${supervisorId} for ${payload.tipo} at ${payload.cuenta_nombre}`,
         );
       } else {
         errors.push(
-          `Failed to notify ${supervisorId}: ${invokeError.message}`,
+          `Failed to notify ${supervisorId}: ${result.error || 'unknown'}`,
         );
       }
     } catch (err) {
