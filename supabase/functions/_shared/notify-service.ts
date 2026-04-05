@@ -87,10 +87,16 @@ export async function createAndSendNotification(
     })
     .eq('id', notificationId);
 
+  const allFailed = successCount === 0;
   return {
-    success: successCount > 0,
+    success: !allFailed,
     notification_id: notificationId,
     channel_results: channelResults,
+    ...(allFailed && {
+      error: channelResults
+        .map(r => `${r.channel}: ${r.error ?? r.status}`)
+        .join('; '),
+    }),
   };
 }
 
@@ -252,10 +258,16 @@ export async function sendFromTemplate(
     .update({ status: finalStatus, completed_at: new Date().toISOString() })
     .eq('id', notificationId);
 
+  const allFailed = successCount === 0;
   return {
-    success: successCount > 0,
+    success: !allFailed,
     notification_id: notificationId,
     channel_results: channelResults,
+    ...(allFailed && {
+      error: channelResults
+        .map(r => `${r.channel}: ${r.error ?? r.status}`)
+        .join('; '),
+    }),
   };
 }
 
@@ -275,8 +287,13 @@ export async function sendBatch(
     if (result.notification_id) {
       notificationIds.push(result.notification_id);
     }
-    if (!result.success && result.error) {
-      errors.push(result.error);
+    if (!result.success) {
+      const errMsg = result.error
+        ?? result.channel_results
+          ?.map(r => `${r.channel}: ${r.error ?? r.status}`)
+          .join('; ')
+        ?? 'All channels failed';
+      errors.push(errMsg);
     }
   }
 

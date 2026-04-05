@@ -245,7 +245,7 @@ async function checkOverdueTasks(): Promise<WorkerResult> {
           notificationsSent++;
           console.log(`✓ Notified ${recipientId} for task ${task.tarea_piscina_id} via ${regla.canales.join(',')}`);
         } else {
-          errors.push(`Failed to notify ${recipientId} for task ${task.tarea_piscina_id}: ${result.error}`);
+          errors.push(`Failed to notify ${recipientId} for task ${task.tarea_piscina_id}: ${result.error ?? 'unknown error'}`);
         }
       } catch (err) {
         const errorMsg = err instanceof Error ? err.message : String(err);

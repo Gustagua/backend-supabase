@@ -167,7 +167,7 @@ async function checkOverdueVisits(): Promise<WorkerResult> {
         );
       } else {
         errors.push(
-          `Failed to notify ${visit.piletero_id} for visit ${visit.visita_id}: ${result.error}`,
+          `Failed to notify ${visit.piletero_id} for visit ${visit.visita_id}: ${result.error ?? 'unknown error'}`,
         );
       }
     } catch (err) {
