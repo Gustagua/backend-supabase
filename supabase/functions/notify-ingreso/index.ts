@@ -324,18 +324,12 @@ async function handleIngreso(payload: IngresoPayload): Promise<WorkerResult> {
   }
 
   // 4. Enviar a cada supervisor
-  const notifyUrl = `${supabaseUrl}/functions/v1/notify`;
   const viewerUrl = `https://viewer.gustagua.com/hoteles/${payload.cuenta_id}?fecha=${today}`;
 
   for (const supervisorId of supervisors) {
     try {
-      const response = await fetch(notifyUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${serviceKey}`,
-        },
-        body: JSON.stringify({
+      const { error: invokeError } = await supabase.functions.invoke('notify', {
+        body: {
           recipient_id: supervisorId,
           title,
           body,
@@ -360,18 +354,17 @@ async function handleIngreso(payload: IngresoPayload): Promise<WorkerResult> {
               ? { pool_summary: JSON.stringify(poolSummary) }
               : {}),
           },
-        }),
+        },
       });
 
-      if (response.ok) {
+      if (!invokeError) {
         notificationsSent++;
         console.log(
           `✓ Notified supervisor ${supervisorId} for ${payload.tipo} at ${payload.cuenta_nombre}`,
         );
       } else {
-        const errorText = await response.text();
         errors.push(
-          `Failed to notify ${supervisorId}: ${errorText}`,
+          `Failed to notify ${supervisorId}: ${invokeError.message}`,
         );
       }
     } catch (err) {
