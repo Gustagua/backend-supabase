@@ -13,11 +13,12 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, SupabaseClient } from "jsr:@supabase/supabase-js@2";
-import { 
-  Channel, 
-  NotificationConfig, 
-  NotificationRule 
+import {
+  Channel,
+  NotificationConfig,
+  NotificationRule
 } from "../_shared/notification-types.ts";
+import { createAndSendNotification } from "../_shared/notify-service.ts";
 
 // ============================================================================
 // TYPES
@@ -43,14 +44,6 @@ const corsHeaders = {
 // ============================================================================
 // HELPERS
 // ============================================================================
-
-function getBaseUrl(): string {
-  return Deno.env.get("SUPABASE_URL")!;
-}
-
-function getServiceKey(): string {
-  return Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-}
 
 async function findTestRecipient(supabase: SupabaseClient): Promise<string | null> {
   // Buscar en worker.profiles por el email del usuario debug
@@ -99,30 +92,21 @@ async function testNotifyDirect(
     
     const channels = params.channels || ['inapp'];
     
-    // Llamar a notify
-    const response = await fetch(`${getBaseUrl()}/functions/v1/notify`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${getServiceKey()}`,
-      },
-      body: JSON.stringify({
-        recipient_id: recipientId,
-        title: '🧪 Test: Notificación Directa',
-        body: `Prueba de envío directo generada el ${new Date().toLocaleString('es-AR')}. Canales: ${channels.join(', ')}.`,
-        priority: 'normal',
-        channels: channels,
-        category: 'system',
-        data: { test: true, test_name: testName },
-        source: 'test:notify_direct',
-        source_ref: `test:${Date.now()}`,
-      }),
+    // Llamar a notify directamente
+    const responseData = await createAndSendNotification(supabase, {
+      recipient_id: recipientId,
+      title: '🧪 Test: Notificación Directa',
+      body: `Prueba de envío directo generada el ${new Date().toLocaleString('es-AR')}. Canales: ${channels.join(', ')}.`,
+      priority: 'normal',
+      channels: channels,
+      category: 'system',
+      data: { test: true, test_name: testName },
+      source: 'test:notify_direct',
+      source_ref: `test:${Date.now()}`,
     });
-    
-    const responseData = await response.json();
-    
+
     return {
-      success: response.ok && responseData.success,
+      success: responseData.success,
       test_name: testName,
       duration_ms: Date.now() - startTime,
       details: {
@@ -131,7 +115,7 @@ async function testNotifyDirect(
         notification_id: responseData.notification_id,
         channel_results: responseData.channel_results,
       },
-      errors: response.ok ? undefined : [responseData.error],
+      errors: responseData.success ? undefined : [responseData.error || 'Unknown error'],
     };
     
   } catch (err) {
@@ -200,37 +184,28 @@ async function testOverdueTask(
     // Solo usar inapp para evitar costos
     const testChannels: Channel[] = ['inapp'];
     
-    const response = await fetch(`${getBaseUrl()}/functions/v1/notify`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${getServiceKey()}`,
+    const responseData = await createAndSendNotification(supabase, {
+      recipient_id: recipientId,
+      title: `🧪 Test: Tarea atrasada (${diasAtraso} días)`,
+      body: `Simulación de tarea "Limpieza de skimmers" en Piscina Principal con ${diasAtraso} días de atraso. Regla aplicada: ${regla.destinatarios.join('+')} vía ${regla.canales.join('+')}.`,
+      priority: diasAtraso >= 7 ? 'critical' : diasAtraso >= 3 ? 'high' : 'normal',
+      channels: testChannels,
+      category: 'task_overdue',
+      data: {
+        test: true,
+        test_name: testName,
+        dias_atraso: diasAtraso,
+        regla_aplicada: regla,
+        canales_reales: regla.canales,
+        nota: 'En producción se usarían los canales de la regla',
       },
-      body: JSON.stringify({
-        recipient_id: recipientId,
-        title: `🧪 Test: Tarea atrasada (${diasAtraso} días)`,
-        body: `Simulación de tarea "Limpieza de skimmers" en Piscina Principal con ${diasAtraso} días de atraso. Regla aplicada: ${regla.destinatarios.join('+')} vía ${regla.canales.join('+')}.`,
-        priority: diasAtraso >= 7 ? 'critical' : diasAtraso >= 3 ? 'high' : 'normal',
-        channels: testChannels,
-        category: 'task_overdue',
-        data: {
-          test: true,
-          test_name: testName,
-          dias_atraso: diasAtraso,
-          regla_aplicada: regla,
-          canales_reales: regla.canales,
-          nota: 'En producción se usarían los canales de la regla',
-        },
-        source: 'test:overdue_task',
-        source_ref: `test:tarea:${Date.now()}`,
-        action_url: '/piscinas/99999/reportar',
-      }),
+      source: 'test:overdue_task',
+      source_ref: `test:tarea:${Date.now()}`,
+      action_url: '/piscinas/99999/reportar',
     });
-    
-    const responseData = await response.json();
-    
+
     return {
-      success: response.ok && responseData.success,
+      success: responseData.success,
       test_name: testName,
       duration_ms: Date.now() - startTime,
       details: {
@@ -241,7 +216,7 @@ async function testOverdueTask(
         canales_test: testChannels,
         notification_id: responseData.notification_id,
       },
-      errors: response.ok ? undefined : [responseData.error],
+      errors: responseData.success ? undefined : [responseData.error || 'Unknown error'],
     };
     
   } catch (err) {
