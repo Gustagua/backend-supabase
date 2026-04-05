@@ -197,11 +197,11 @@ export async function sendFromTemplate(
 
   const notificationId = data as number;
 
-  // Obtener la notificación creada
+  // Obtener solo los campos necesarios de la notificación creada
   const { data: notification, error: fetchError } = await supabase
     .schema('notifications')
     .from('notifications')
-    .select('*')
+    .select('recipient_id, title, body, priority, channels, category, action_url, data')
     .eq('id', notificationId)
     .single();
 
