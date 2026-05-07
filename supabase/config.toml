@@ -323,6 +323,19 @@ backend = "postgres"
 [functions.sign-upload]
 verify_jwt = false
 
+# issue-worker-token: el cliente envía Authorization: Bearer <user-jwt>,
+# pero la validación se hace manualmente vía service role + getUser() (mismo
+# patrón que sign-upload). Por eso verify_jwt = false: dejamos que la
+# función gestione la auth.
+[functions.issue-worker-token]
+verify_jwt = false
+
+# exchange-worker-token: el cliente NO envía user JWT (está intentando
+# obtener uno). Solo envía el `apikey` header. La validación se hace contra
+# auth.worker_tokens vía service role.
+[functions.exchange-worker-token]
+verify_jwt = false
+
 # Experimental features may be deprecated any time
 [experimental]
 # Configures Postgres storage engine to use OrioleDB (S3)
