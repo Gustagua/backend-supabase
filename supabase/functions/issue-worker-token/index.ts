@@ -8,7 +8,7 @@
 //   1. Cliente autenticado (con user JWT) llama POST con Authorization: Bearer
 //   2. Validamos el JWT con service role getUser()
 //   3. Generamos un token plaintext aleatorio (32 bytes hex)
-//   4. Guardamos solo el SHA-256 hash en auth.worker_tokens
+//   4. Guardamos solo el SHA-256 hash en public.worker_tokens
 //   5. Si el usuario ya tiene >= 3 tokens activos, revocamos el más antiguo
 //   6. Devolvemos { workerToken, expiresAt } al cliente
 //
@@ -138,7 +138,7 @@ Deno.serve(async (req: Request) => {
       ? body.device_label.slice(0, 100)
       : null;
 
-    // 3. Conectar como service role para escribir en auth.worker_tokens
+    // 3. Conectar como service role para escribir en public.worker_tokens
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const admin = createClient(supabaseUrl, serviceRoleKey, {
@@ -147,7 +147,6 @@ Deno.serve(async (req: Request) => {
 
     // 4. Limitar tokens activos por usuario: revocar el más antiguo si >= MAX
     const { data: activeTokens, error: listError } = await admin
-      .schema('auth')
       .from('worker_tokens')
       .select('id, created_at')
       .eq('user_id', user.id)
@@ -163,7 +162,6 @@ Deno.serve(async (req: Request) => {
       const toRevoke = activeTokens.slice(0, activeTokens.length - MAX_ACTIVE_TOKENS_PER_USER + 1);
       const ids = toRevoke.map((t) => t.id);
       const { error: revokeError } = await admin
-        .schema('auth')
         .from('worker_tokens')
         .update({ revoked_at: new Date().toISOString() })
         .in('id', ids);
@@ -187,7 +185,6 @@ Deno.serve(async (req: Request) => {
 
     // 7. Insertar
     const { data: inserted, error: insertError } = await admin
-      .schema('auth')
       .from('worker_tokens')
       .insert({
         user_id: user.id,

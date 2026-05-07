@@ -332,7 +332,7 @@ verify_jwt = false
 
 # exchange-worker-token: el cliente NO envía user JWT (está intentando
 # obtener uno). Solo envía el `apikey` header. La validación se hace contra
-# auth.worker_tokens vía service role.
+# public.worker_tokens vía service role.
 [functions.exchange-worker-token]
 verify_jwt = false
 
