@@ -36,21 +36,35 @@ import hmac
 import json
 import sys
 import time
+from pathlib import Path
 from typing import Optional
 
 import httpx
 import psycopg2
 
 # --------------------------------------------------------------------------- #
-# Local defaults (match environment_config.dart + config.toml)                #
+# Load config from scripts/env.local.json (next to this file)                 #
 # --------------------------------------------------------------------------- #
 
-DEFAULT_SUPABASE_URL = "http://localhost:54321"
-DEFAULT_DB_DSN = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+def _load_env_json() -> dict:
+    env_path = Path(__file__).parent / "env.local.json"
+    if env_path.exists():
+        with env_path.open(encoding="utf-8") as f:
+            return json.load(f)
+    return {}
 
-# JWT secret Supabase CLI uses for local dev by default.
-# Override with --jwt-secret if your project uses a custom one.
-DEFAULT_JWT_SECRET = "super-secret-jwt-token-with-at-least-32-characters-long"
+_ENV = _load_env_json()
+
+def _env(key: str, fallback: str) -> str:
+    return _ENV.get(key) or fallback
+
+# --------------------------------------------------------------------------- #
+# Config                                                                       #
+# --------------------------------------------------------------------------- #
+
+DEFAULT_SUPABASE_URL = _env("SUPABASE_URL_LOCAL", "http://localhost:54321")
+DEFAULT_DB_DSN       = _env("SUPABASE_DB_DSN_LOCAL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres")
+DEFAULT_JWT_SECRET   = _env("SUPABASE_JWT_SECRET_LOCAL", "super-secret-jwt-token-with-at-least-32-characters-long")
 
 # Matches MAX_ACTIVE_TOKENS_PER_USER in issue-worker-token/index.ts
 MAX_ACTIVE_TOKENS = 3
@@ -59,10 +73,11 @@ MAX_ACTIVE_TOKENS = 3
 # stress the advisory lock.
 DEFAULT_CONCURRENCY = 6
 
-ANON_KEY = (
+ANON_KEY = _env(
+    "SUPABASE_ANON_KEY_LOCAL",
     "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
     ".eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9"
-    ".CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0"
+    ".CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0",
 )
 
 DEBUG_EMAIL = "debug@debug.com"
@@ -81,11 +96,11 @@ RESET  = "\033[0m"
 
 
 def ok(msg: str) -> None:
-    print(f"  {GREEN}✓{RESET} {msg}")
+    print(f"  {GREEN}[OK]{RESET} {msg}")
 
 
 def warn(msg: str) -> None:
-    print(f"  {YELLOW}⚠{RESET}  {msg}")
+    print(f"  {YELLOW}[!!]{RESET} {msg}")
 
 
 def section(title: str) -> None:
@@ -97,7 +112,7 @@ class TestFailure(Exception):
 
 
 def fail(msg: str) -> None:
-    print(f"  {RED}✗{RESET} {msg}")
+    print(f"  {RED}[FAIL]{RESET} {msg}")
     raise TestFailure(msg)
 
 
@@ -239,7 +254,7 @@ def test_exchange_smoke(base_url: str, user_jwt: str, user_id: str, jwt_secret: 
     assert_eq("userId (response body)", returned_uid, user_id)
 
     print()
-    ok(f"{GREEN}{BOLD}Test 1 PASSED{RESET}")
+    ok(f"{BOLD}Test 1 PASSED{RESET}")
 
 
 # --------------------------------------------------------------------------- #
@@ -324,7 +339,7 @@ def test_concurrency(
             f"Invariant violated: {active_count} active tokens > MAX_ACTIVE_TOKENS "
             f"({MAX_ACTIVE_TOKENS}). The pg_advisory_xact_lock did NOT prevent the race."
         )
-    ok(f"Active count {active_count} ≤ {MAX_ACTIVE_TOKENS} — advisory lock held")
+    ok(f"Active count {active_count} <= {MAX_ACTIVE_TOKENS} (MAX) -- advisory lock held")
 
     # — also sanity-check token_ids in responses are unique
     token_ids = [r.get("tokenId") for r in results if r.get("tokenId")]
@@ -333,7 +348,7 @@ def test_concurrency(
     ok(f"All {len(token_ids)} returned tokenIds are unique")
 
     print()
-    ok(f"{GREEN}{BOLD}Test 2 PASSED{RESET}")
+    ok(f"{BOLD}Test 2 PASSED{RESET}")
 
 
 # --------------------------------------------------------------------------- #
@@ -398,7 +413,7 @@ def main() -> None:
     if failures:
         print(f"\n{RED}{BOLD}FAILED ({len(failures)} failure(s)):{RESET}")
         for f in failures:
-            print(f"  • {f}")
+            print(f"  - {f}")
         sys.exit(1)
     else:
         print(f"\n{GREEN}{BOLD}All tests passed.{RESET}\n")
