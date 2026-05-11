@@ -36,7 +36,9 @@ BEGIN
   WHERE user_id = p_user_id AND revoked_at IS NULL;
 
   IF v_active_count >= p_max_active THEN
-    SELECT array_agg(id ORDER BY created_at)
+    -- array_agg without ORDER BY: inner query already orders by created_at ASC
+    -- and the UPDATE is an IN-list so order doesn't matter.
+    SELECT array_agg(id)
     INTO v_to_revoke
     FROM (
       SELECT id
