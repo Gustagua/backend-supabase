@@ -21,11 +21,12 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, SupabaseClient } from "jsr:@supabase/supabase-js@2";
-import { 
-  NotificationRule, 
-  OverdueTask, 
-  RecipientRole 
+import {
+  NotificationRule,
+  OverdueTask,
+  RecipientRole
 } from "../_shared/notification-types.ts";
+import { sendFromTemplate } from "../_shared/notify-service.ts";
 
 // ============================================================================
 // TYPES
@@ -51,11 +52,6 @@ const corsHeaders = {
 // ============================================================================
 // HELPERS
 // ============================================================================
-
-function getNotifyUrl(): string {
-  const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  return `${supabaseUrl}/functions/v1/notify/template`;
-}
 
 /**
  * Encuentra la regla de notificación aplicable según días de atraso.
@@ -180,8 +176,7 @@ async function checkOverdueTasks(): Promise<WorkerResult> {
     };
   }
   
-  const notifyUrl = getNotifyUrl();
-  
+
   // 2. Procesar cada tarea atrasada
   for (const task of tasks) {
     // Encontrar la regla aplicable según días de atraso
@@ -229,36 +224,28 @@ async function checkOverdueTasks(): Promise<WorkerResult> {
       }
       
       try {
-        const response = await fetch(notifyUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${serviceKey}`,
+        const result = await sendFromTemplate(supabase, {
+          template_code: 'task_overdue',
+          recipient_id: recipientId,
+          variables: {
+            task_name: task.tarea_nombre,
+            pool_name: task.piscina_nombre,
+            client_name: task.cuenta_nombre,
+            days_overdue: task.dias_atraso.toString(),
+            frequency: task.tipo_frecuencia,
           },
-          body: JSON.stringify({
-            template_code: 'task_overdue',
-            recipient_id: recipientId,
-            variables: {
-              task_name: task.tarea_nombre,
-              pool_name: task.piscina_nombre,
-              client_name: task.cuenta_nombre,
-              days_overdue: task.dias_atraso.toString(),
-              frequency: task.tipo_frecuencia,
-            },
-            priority: getPriorityFromDays(task.dias_atraso),
-            channels: regla.canales,
-            source: 'worker:check_overdue_tasks',
-            source_ref: `tarea_piscina:${task.tarea_piscina_id}`,
-            action_url: `/piscinas/${task.piscina_id}/reportar`,
-          }),
+          priority: getPriorityFromDays(task.dias_atraso),
+          channels: regla.canales,
+          source: 'worker:check_overdue_tasks',
+          source_ref: `tarea_piscina:${task.tarea_piscina_id}`,
+          action_url: `/piscinas/${task.piscina_id}/reportar`,
         });
-        
-        if (response.ok) {
+
+        if (result.success) {
           notificationsSent++;
           console.log(`✓ Notified ${recipientId} for task ${task.tarea_piscina_id} via ${regla.canales.join(',')}`);
         } else {
-          const errorText = await response.text();
-          errors.push(`Failed to notify ${recipientId} for task ${task.tarea_piscina_id}: ${errorText}`);
+          errors.push(`Failed to notify ${recipientId} for task ${task.tarea_piscina_id}: ${result.error ?? 'unknown error'}`);
         }
       } catch (err) {
         const errorMsg = err instanceof Error ? err.message : String(err);

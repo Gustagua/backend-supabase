@@ -128,7 +128,7 @@ jwt_expiry = 3600
 enable_refresh_token_rotation = true
 # Allows refresh tokens to be reused after expiry, up to the specified interval in seconds.
 # Requires enable_refresh_token_rotation = true.
-refresh_token_reuse_interval = 10
+refresh_token_reuse_interval = 30
 # Allow/disallow new user signups to your project.
 enable_signup = true
 # Allow/disallow anonymous sign-ins to your project.
@@ -321,6 +321,19 @@ port = 54327
 backend = "postgres"
 
 [functions.sign-upload]
+verify_jwt = false
+
+# issue-worker-token: el cliente envía Authorization: Bearer <user-jwt>,
+# pero la validación se hace manualmente vía service role + getUser() (mismo
+# patrón que sign-upload). Por eso verify_jwt = false: dejamos que la
+# función gestione la auth.
+[functions.issue-worker-token]
+verify_jwt = false
+
+# exchange-worker-token: el cliente NO envía user JWT (está intentando
+# obtener uno). Solo envía el `apikey` header. La validación se hace contra
+# public.worker_tokens vía service role.
+[functions.exchange-worker-token]
 verify_jwt = false
 
 # Experimental features may be deprecated any time

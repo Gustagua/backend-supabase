@@ -16,6 +16,7 @@
 
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient, SupabaseClient } from 'jsr:@supabase/supabase-js@2';
+import { sendFromTemplate } from '../_shared/notify-service.ts';
 
 // ============================================================================
 // TYPES
@@ -51,11 +52,6 @@ const corsHeaders = {
 // ============================================================================
 // HELPERS
 // ============================================================================
-
-function getNotifyUrl(): string {
-  const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-  return `${supabaseUrl}/functions/v1/notify/template`;
-}
 
 /** Anti-spam: verifica si ya se notificó esta visita en las últimas N horas. */
 async function wasRecentlyNotified(
@@ -129,7 +125,6 @@ async function checkOverdueVisits(): Promise<WorkerResult> {
     };
   }
 
-  const notifyUrl = getNotifyUrl();
 
   // 2. Procesar cada visita prolongada
   for (const visit of visits) {
@@ -150,37 +145,29 @@ async function checkOverdueVisits(): Promise<WorkerResult> {
     }
 
     try {
-      const response = await fetch(notifyUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${serviceKey}`,
+      const result = await sendFromTemplate(supabase, {
+        template_code: 'visit_overdue',
+        recipient_id: visit.piletero_id,
+        variables: {
+          client_name: visit.cuenta_nombre,
+          hours: visit.horas_activa.toString(),
         },
-        body: JSON.stringify({
-          template_code: 'visit_overdue',
-          recipient_id: visit.piletero_id,
-          variables: {
-            client_name: visit.cuenta_nombre,
-            hours: visit.horas_activa.toString(),
-          },
-          priority: 'normal',
-          channels: ['inapp', 'push'],
-          source: 'worker:check_overdue_visits',
-          source_ref: `visita:${visit.visita_id}`,
-          // Deep link: abre la vista de piscinas del hotel
-          action_url: `/cuentas/${visit.cuenta_id}/piscinas`,
-        }),
+        priority: 'normal',
+        channels: ['inapp', 'push'],
+        source: 'worker:check_overdue_visits',
+        source_ref: `visita:${visit.visita_id}`,
+        // Deep link: abre la vista de piscinas del hotel
+        action_url: `/cuentas/${visit.cuenta_id}/piscinas`,
       });
 
-      if (response.ok) {
+      if (result.success) {
         notificationsSent++;
         console.log(
           `✓ Notified ${visit.piletero_id} for visit ${visit.visita_id} (${visit.horas_activa}h in ${visit.cuenta_nombre})`,
         );
       } else {
-        const errorText = await response.text();
         errors.push(
-          `Failed to notify ${visit.piletero_id} for visit ${visit.visita_id}: ${errorText}`,
+          `Failed to notify ${visit.piletero_id} for visit ${visit.visita_id}: ${result.error ?? 'unknown error'}`,
         );
       }
     } catch (err) {
