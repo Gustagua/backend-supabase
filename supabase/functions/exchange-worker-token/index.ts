@@ -52,12 +52,18 @@ async function sha256Hex(input: string): Promise<string> {
 
 interface ExchangeRequestBody {
   workerToken?: string;
+  // Si true, devolvemos también `refreshToken` para que el main app pueda
+  // hacer `setSession(refreshToken)` y obtener una sesión SDK completa (con
+  // auto-refresh). El worker isolate no lo pide: sólo necesita el access
+  // token para inyectarlo en el header global de su cliente HTTP.
+  requestSession?: boolean;
 }
 
 interface ExchangeResponse {
   accessToken: string;
   expiresAt: string; // ISO 8601
   userId: string;
+  refreshToken?: string;
 }
 
 Deno.serve(async (req: Request) => {
@@ -76,6 +82,7 @@ Deno.serve(async (req: Request) => {
     if (!workerToken) {
       return errorResponse('Missing workerToken', 400);
     }
+    const requestSession = body.requestSession === true;
 
     // 2. Validar env (solo URL + service role, no se necesita JWT secret)
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
@@ -128,7 +135,16 @@ Deno.serve(async (req: Request) => {
     //    admin.createSession no requiere SUPABASE_JWT_SECRET — usa service role.
     const { data: sessionData, error: sessionError } = await admin.auth.admin.createSession(
       { userId: tokenRow.user_id as string }
-    ) as { data: { session: { access_token: string; expires_in: number } } | null, error: unknown };
+    ) as {
+      data: {
+        session: {
+          access_token: string;
+          refresh_token?: string;
+          expires_in: number;
+        }
+      } | null,
+      error: unknown
+    };
 
     if (sessionError || !sessionData?.session?.access_token) {
       logError('exchange_worker_token_session_failed', {
@@ -138,7 +154,11 @@ Deno.serve(async (req: Request) => {
       return errorResponse('Internal error', 500);
     }
 
-    const { access_token: accessToken, expires_in: expiresIn } = sessionData.session;
+    const {
+      access_token: accessToken,
+      refresh_token: refreshToken,
+      expires_in: expiresIn,
+    } = sessionData.session;
     const accessTokenExpiresAt = new Date(Date.now() + expiresIn * 1000).toISOString();
 
     // 5. Actualizar last_used_at (best-effort)
@@ -165,6 +185,9 @@ Deno.serve(async (req: Request) => {
       expiresAt: accessTokenExpiresAt,
       userId: tokenRow.user_id as string,
     };
+    if (requestSession && refreshToken) {
+      response.refreshToken = refreshToken;
+    }
 
     return jsonResponse(response);
   } catch (error) {
