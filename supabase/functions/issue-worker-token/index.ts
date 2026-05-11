@@ -145,73 +145,53 @@ Deno.serve(async (req: Request) => {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
 
-    // 4. Limitar tokens activos por usuario: revocar el más antiguo si >= MAX
-    const { data: activeTokens, error: listError } = await admin
-      .from('worker_tokens')
-      .select('id, created_at')
-      .eq('user_id', user.id)
-      .is('revoked_at', null)
-      .order('created_at', { ascending: true });
-
-    if (listError) {
-      logError('issue_worker_token_list_failed', { error: listError.message });
-      return errorResponse('Internal error', 500);
-    }
-
-    if (activeTokens && activeTokens.length >= MAX_ACTIVE_TOKENS_PER_USER) {
-      const toRevoke = activeTokens.slice(0, activeTokens.length - MAX_ACTIVE_TOKENS_PER_USER + 1);
-      const ids = toRevoke.map((t) => t.id);
-      const { error: revokeError } = await admin
-        .from('worker_tokens')
-        .update({ revoked_at: new Date().toISOString() })
-        .in('id', ids);
-      if (revokeError) {
-        logError('issue_worker_token_revoke_failed', { error: revokeError.message });
-      } else {
-        logInfo('issue_worker_token_revoked_old', {
-          user_id: user.id,
-          revoked_count: ids.length,
-        });
-      }
-    }
-
-    // 5. Generar token plaintext + hash
+    // 4. Generar token plaintext + hash
     const plaintext = generateToken();
     const hash = await sha256Hex(plaintext);
 
-    // 6. Calcular expiración
+    // 5. Calcular expiración
     const now = new Date();
     const expiresAt = new Date(now.getTime() + TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
 
-    // 7. Insertar
-    const { data: inserted, error: insertError } = await admin
-      .from('worker_tokens')
-      .insert({
-        user_id: user.id,
-        token_hash: hash,
-        expires_at: expiresAt.toISOString(),
-        device_label: deviceLabel,
-      })
-      .select('id')
-      .single();
+    // 6. Insert + revoke atómico vía RPC con advisory lock per-user.
+    //    Reemplaza la secuencia list/update/insert que tenía un race
+    //    cuando el mismo user_id corre dos issues concurrentes.
+    const { data: rpcData, error: rpcError } = await admin.rpc(
+      'issue_worker_token',
+      {
+        p_user_id: user.id,
+        p_token_hash: hash,
+        p_expires_at: expiresAt.toISOString(),
+        p_device_label: deviceLabel,
+        p_max_active: MAX_ACTIVE_TOKENS_PER_USER,
+      },
+    ) as { data: Array<{ token_id: string; revoked_count: number }> | null; error: unknown };
 
-    if (insertError || !inserted) {
-      logError('issue_worker_token_insert_failed', {
-        error: insertError?.message ?? 'no row returned',
+    if (rpcError || !rpcData || rpcData.length === 0) {
+      logError('issue_worker_token_rpc_failed', {
+        error: rpcError instanceof Error ? rpcError.message : String(rpcError),
       });
       return errorResponse('Internal error', 500);
     }
 
+    const { token_id: tokenId, revoked_count: revokedCount } = rpcData[0];
+    if (revokedCount > 0) {
+      logInfo('issue_worker_token_revoked_old', {
+        user_id: user.id,
+        revoked_count: revokedCount,
+      });
+    }
+
     logInfo('issue_worker_token_success', {
       user_id: user.id,
-      token_id: inserted.id,
+      token_id: tokenId,
       expires_at: expiresAt.toISOString(),
     });
 
     const response: IssueResponse = {
       workerToken: plaintext,
       expiresAt: expiresAt.toISOString(),
-      tokenId: inserted.id,
+      tokenId: tokenId,
     };
 
     return jsonResponse(response, 201);
