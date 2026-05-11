@@ -3,11 +3,19 @@
 // Canjea un worker_token (long-lived, emitido por issue-worker-token) por un
 // access token corto compatible con Supabase Auth.
 //
-// Usa admin.createSession(userId) para generar el token — no requiere
-// SUPABASE_JWT_SECRET, solo SUPABASE_SERVICE_ROLE_KEY (auto-inyectado).
+// Firma el JWT manualmente con SUPABASE_JWT_SECRET (HS256). NO crea una
+// session row en auth.sessions — el token es stateless. Esto evita la
+// inflación de sesiones que producía admin.createSession (cada Workmanager
+// task creaba una sesión nueva, ~96/día/dispositivo) y simplifica el
+// modelo: el worker_token (90 días) es la ÚNICA credencial persistente, y
+// el access token (1h) se re-canjea cuando expira.
 //
-// El cliente (worker) usa el access token resultante como Authorization: Bearer
-// para todas las llamadas a Supabase durante la siguiente hora (TTL de sesión).
+// Tradeoffs aceptados (ver doc del refactor):
+//   - No hay refresh_token: el cliente debe re-canjear antes de la expiración
+//     del access token (timer de auto-renovación implementado en
+//     AuthRepositoryImpl del lado mobile).
+//   - Custom access token hooks NO se aplican — si en el futuro se agrega
+//     uno, hay que mover la firma de claims a este código.
 //
 // Esta función NO requiere que el cliente envíe Authorization (no necesita
 // estar autenticado todavía — está intentando obtener su access token).
@@ -20,6 +28,11 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
+
+// TTL del access token firmado. Debe coincidir con `auth.jwt_expiry` del
+// proyecto (default 3600s). Si difieren, RLS sigue funcionando (verifica
+// `exp`), pero los logs de "expirado" pueden ser inconsistentes.
+const ACCESS_TOKEN_TTL_SECONDS = 3600;
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -50,20 +63,83 @@ async function sha256Hex(input: string): Promise<string> {
   return Array.from(new Uint8Array(hashBuffer), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+function base64UrlEncode(input: string | Uint8Array): string {
+  const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+}
+
+interface JwtClaims {
+  userId: string;
+  email: string;
+  phone: string;
+  appMetadata: Record<string, unknown>;
+  userMetadata: Record<string, unknown>;
+  issuer: string;
+  secret: string;
+  ttlSeconds: number;
+}
+
+interface SignedJwt {
+  token: string;
+  expiresAt: Date;
+}
+
+async function signAccessTokenJwt(claims: JwtClaims): Promise<SignedJwt> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expSec = nowSec + claims.ttlSeconds;
+
+  const header = { alg: 'HS256', typ: 'JWT' };
+  const payload = {
+    aud: 'authenticated',
+    exp: expSec,
+    iat: nowSec,
+    iss: claims.issuer,
+    sub: claims.userId,
+    email: claims.email,
+    phone: claims.phone,
+    app_metadata: claims.appMetadata,
+    user_metadata: claims.userMetadata,
+    role: 'authenticated',
+    aal: 'aal1',
+    amr: [{ method: 'worker_token', timestamp: nowSec }],
+    session_id: crypto.randomUUID(),
+    is_anonymous: false,
+  };
+
+  const headerB64 = base64UrlEncode(JSON.stringify(header));
+  const payloadB64 = base64UrlEncode(JSON.stringify(payload));
+  const signingInput = `${headerB64}.${payloadB64}`;
+
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(claims.secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sigBuffer = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    new TextEncoder().encode(signingInput),
+  );
+  const sigB64 = base64UrlEncode(new Uint8Array(sigBuffer));
+
+  return {
+    token: `${signingInput}.${sigB64}`,
+    expiresAt: new Date(expSec * 1000),
+  };
+}
+
 interface ExchangeRequestBody {
   workerToken?: string;
-  // Si true, devolvemos también `refreshToken` para que el main app pueda
-  // hacer `setSession(refreshToken)` y obtener una sesión SDK completa (con
-  // auto-refresh). El worker isolate no lo pide: sólo necesita el access
-  // token para inyectarlo en el header global de su cliente HTTP.
-  requestSession?: boolean;
 }
 
 interface ExchangeResponse {
   accessToken: string;
   expiresAt: string; // ISO 8601
   userId: string;
-  refreshToken?: string;
 }
 
 Deno.serve(async (req: Request) => {
@@ -82,15 +158,18 @@ Deno.serve(async (req: Request) => {
     if (!workerToken) {
       return errorResponse('Missing workerToken', 400);
     }
-    const requestSession = body.requestSession === true;
 
-    // 2. Validar env (solo URL + service role, no se necesita JWT secret)
+    // 2. Validar env. SUPABASE_JWT_SECRET es auto-inyectado por Supabase
+    //    (cloud y local CLI); si falta, configurarlo via
+    //    `supabase secrets set` o supabase/.env.
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-    if (!supabaseUrl || !serviceRoleKey) {
+    const jwtSecret = Deno.env.get('SUPABASE_JWT_SECRET');
+    if (!supabaseUrl || !serviceRoleKey || !jwtSecret) {
       logError('exchange_worker_token_missing_env', {
         has_url: Boolean(supabaseUrl),
         has_service_key: Boolean(serviceRoleKey),
+        has_jwt_secret: Boolean(jwtSecret),
       });
       return errorResponse('Server misconfigured', 500);
     }
@@ -122,8 +201,8 @@ Deno.serve(async (req: Request) => {
       return errorResponse('Token revoked', 401);
     }
 
-    const expiresAt = new Date(tokenRow.expires_at);
-    if (expiresAt.getTime() <= Date.now()) {
+    const tokenExpiresAt = new Date(tokenRow.expires_at);
+    if (tokenExpiresAt.getTime() <= Date.now()) {
       logWarn('exchange_worker_token_expired', {
         token_id: tokenRow.id,
         expired_at: tokenRow.expires_at,
@@ -131,37 +210,36 @@ Deno.serve(async (req: Request) => {
       return errorResponse('Token expired', 401);
     }
 
-    // 4. Crear sesión real para el usuario via admin API.
-    //    admin.createSession no requiere SUPABASE_JWT_SECRET — usa service role.
-    const { data: sessionData, error: sessionError } = await admin.auth.admin.createSession(
-      { userId: tokenRow.user_id as string }
-    ) as {
-      data: {
-        session: {
-          access_token: string;
-          refresh_token?: string;
-          expires_in: number;
-        }
-      } | null,
-      error: unknown
-    };
+    // 4. Obtener datos del usuario para poblar claims (email, app_metadata,
+    //    user_metadata). Necesario para que las políticas RLS que leen
+    //    `auth.jwt() ->> 'email'` o `app_metadata` funcionen.
+    const { data: userData, error: userError } = await admin.auth.admin.getUserById(
+      tokenRow.user_id as string,
+    );
 
-    if (sessionError || !sessionData?.session?.access_token) {
-      logError('exchange_worker_token_session_failed', {
+    if (userError || !userData?.user) {
+      logError('exchange_worker_token_user_lookup_failed', {
         token_id: tokenRow.id,
-        error: sessionError instanceof Error ? sessionError.message : String(sessionError),
+        error: userError instanceof Error ? userError.message : String(userError),
       });
       return errorResponse('Internal error', 500);
     }
 
-    const {
-      access_token: accessToken,
-      refresh_token: refreshToken,
-      expires_in: expiresIn,
-    } = sessionData.session;
-    const accessTokenExpiresAt = new Date(Date.now() + expiresIn * 1000).toISOString();
+    const user = userData.user;
 
-    // 5. Actualizar last_used_at (best-effort)
+    // 5. Firmar el access token JWT con HS256.
+    const signed = await signAccessTokenJwt({
+      userId: user.id,
+      email: user.email ?? '',
+      phone: user.phone ?? '',
+      appMetadata: (user.app_metadata ?? {}) as Record<string, unknown>,
+      userMetadata: (user.user_metadata ?? {}) as Record<string, unknown>,
+      issuer: `${supabaseUrl.replace(/\/$/, '')}/auth/v1`,
+      secret: jwtSecret,
+      ttlSeconds: ACCESS_TOKEN_TTL_SECONDS,
+    });
+
+    // 6. Actualizar last_used_at (best-effort)
     const { error: updateError } = await admin
       .from('worker_tokens')
       .update({ last_used_at: new Date().toISOString() })
@@ -176,18 +254,15 @@ Deno.serve(async (req: Request) => {
 
     logInfo('exchange_worker_token_success', {
       token_id: tokenRow.id,
-      user_id: tokenRow.user_id,
-      access_token_expires_at: accessTokenExpiresAt,
+      user_id: user.id,
+      access_token_expires_at: signed.expiresAt.toISOString(),
     });
 
     const response: ExchangeResponse = {
-      accessToken,
-      expiresAt: accessTokenExpiresAt,
-      userId: tokenRow.user_id as string,
+      accessToken: signed.token,
+      expiresAt: signed.expiresAt.toISOString(),
+      userId: user.id,
     };
-    if (requestSession && refreshToken) {
-      response.refreshToken = refreshToken;
-    }
 
     return jsonResponse(response);
   } catch (error) {
