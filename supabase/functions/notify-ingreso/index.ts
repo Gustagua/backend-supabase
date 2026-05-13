@@ -221,7 +221,7 @@ async function getEntradaTimestamp(
   supabase: SupabaseClient,
   visitaId: string,
 ): Promise<string | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .schema('pileteria')
     .from('ingresos')
     .select('timestamp')
@@ -229,9 +229,17 @@ async function getEntradaTimestamp(
     .eq('tipo', 'entrada')
     .order('timestamp', { ascending: true })
     .limit(1)
-    .single();
+    .maybeSingle();
 
-  return data?.timestamp || null;
+  if (error) {
+    console.error(
+      `getEntradaTimestamp error for visita ${visitaId}:`,
+      error.message,
+    );
+    return null;
+  }
+
+  return data?.timestamp ?? null;
 }
 
 // ============================================================================
@@ -291,6 +299,11 @@ async function handleIngreso(payload: IngresoPayload): Promise<WorkerResult> {
   let poolSummary: PoolStatus[] | undefined;
   let entradaTimestamp: string | undefined;
 
+  // Log timestamp para auditar discrepancias entre BD y notificación.
+  console.log(
+    `Notify ${payload.tipo}: visita=${payload.visita_id} ts=${payload.timestamp} → hora=${hora}`,
+  );
+
   if (payload.tipo === 'entrada') {
     title = `${payload.cuenta_nombre} · ${payload.piletero_nombre}`;
     body = `Ingresó a las ${hora}`;
@@ -298,31 +311,36 @@ async function handleIngreso(payload: IngresoPayload): Promise<WorkerResult> {
     // Salida: incluir duración y resumen de piletas
     entradaTimestamp =
       (await getEntradaTimestamp(supabase, payload.visita_id)) || undefined;
-    const horaEntrada = entradaTimestamp
-      ? formatHora(entradaTimestamp)
-      : '??:??';
-    const duracion = entradaTimestamp
-      ? formatDuracion(entradaTimestamp, payload.timestamp)
-      : '?';
 
-    // Resumen de piletas
-    poolSummary = entradaTimestamp
-      ? await getPoolSummary(
-          supabase,
-          payload.cuenta_id,
-          payload.piletero_id,
-          entradaTimestamp,
-        )
-      : [];
+    // Si no hay entrada para esta salida (data inconsistente), enviamos un
+    // body más conservador en vez de "??:??" para evitar confusión al supervisor.
+    if (!entradaTimestamp) {
+      console.warn(
+        `Salida sin entrada para visita_id=${payload.visita_id}; notificando con body degradado`,
+      );
+      title = `${payload.cuenta_nombre} · ${payload.piletero_nombre}`;
+      body = `Salida registrada a las ${hora} (entrada no encontrada)`;
+    } else {
+      const horaEntrada = formatHora(entradaTimestamp);
+      const duracion = formatDuracion(entradaTimestamp, payload.timestamp);
 
-    title = `${payload.cuenta_nombre} · ${payload.piletero_nombre}`;
+      // Resumen de piletas
+      poolSummary = await getPoolSummary(
+        supabase,
+        payload.cuenta_id,
+        payload.piletero_id,
+        entradaTimestamp,
+      );
 
-    const emojis =
-      poolSummary.length > 0 ? `\n${poolsToEmojis(poolSummary)}` : '';
-    const summaryText =
-      poolSummary.length > 0 ? `\n${poolsSummaryText(poolSummary)}` : '';
+      title = `${payload.cuenta_nombre} · ${payload.piletero_nombre}`;
 
-    body = `${horaEntrada} → ${hora} (${duracion})${emojis}${summaryText}`;
+      const emojis =
+        poolSummary.length > 0 ? `\n${poolsToEmojis(poolSummary)}` : '';
+      const summaryText =
+        poolSummary.length > 0 ? `\n${poolsSummaryText(poolSummary)}` : '';
+
+      body = `${horaEntrada} → ${hora} (${duracion})${emojis}${summaryText}`;
+    }
   }
 
   // 4. Enviar a cada supervisor (directo, sin HTTP)
