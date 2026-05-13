@@ -115,4 +115,8 @@ $$;
 COMMENT ON FUNCTION notifications.notify_ingreso_supervisors() IS
 'Trigger que notifica supervisores en entrada/salida (vía notify-ingreso edge function).
 Resuelve URL/key desde GUC app.settings > vault > supabase.* internals.
-NO usa URL hardcodeada — si no se resuelve, loguea WARNING y skip (no falla el INSERT).';
+NO usa URL hardcodeada — si no se resuelve, loguea WARNING y skip (no falla el INSERT).
+
+NOTA: El trigger trg_notify_ingreso_supervisors en pileteria.ingresos ya fue creado
+en migración 20260403100000. CREATE OR REPLACE FUNCTION no requiere recrear el trigger;
+el trigger existente automáticamente usa la nueva definición de la función.';

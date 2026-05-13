@@ -16,7 +16,7 @@
 -- ============================================================================
 -- El usuario aceptó pérdida de datos corruptos: es preferible borrar registros
 -- inválidos que mantener inconsistencia. Los corruptos no son recuperables
--- de forma confiable porque violan invariantes de negocio que ahora se enforman.
+-- de forma confiable porque violan invariantes de negocio que ahora se imponen.
 --
 -- Orden:
 --   1.1  Deduplicar (visita_id, tipo): conservar el más antiguo.
@@ -27,52 +27,92 @@
 --
 -- Log de auditoría: cada DELETE va precedido por un INSERT en pg_temp si se
 -- desea recuperar (deshabilitado por simplicidad; los logs de Postgres ya
--- registran la migración).
+-- registran la migración). Se usan RAISE NOTICE para contar las filas borradas.
 
 -- 1.1 — Deduplicar pares (visita_id, tipo).
-WITH duplicados AS (
-  SELECT id,
-         ROW_NUMBER() OVER (
-           PARTITION BY visita_id, tipo
-           ORDER BY created_at ASC, id ASC
-         ) AS rn
-  FROM pileteria.ingresos
-)
-DELETE FROM pileteria.ingresos
-WHERE id IN (SELECT id FROM duplicados WHERE rn > 1);
+DO $$
+DECLARE
+  v_deleted_count INTEGER;
+BEGIN
+  WITH duplicados AS (
+    SELECT id,
+           ROW_NUMBER() OVER (
+             PARTITION BY visita_id, tipo
+             ORDER BY created_at ASC, id ASC
+           ) AS rn
+    FROM pileteria.ingresos
+  )
+  DELETE FROM pileteria.ingresos
+  WHERE id IN (SELECT id FROM duplicados WHERE rn > 1);
+
+  GET DIAGNOSTICS v_deleted_count = ROW_COUNT;
+  RAISE NOTICE '[MIGRACIÓN] Duplicados eliminados (visita_id, tipo): %', v_deleted_count;
+END $$;
 
 -- 1.2 — Borrar salidas huérfanas (sin entrada correspondiente).
-DELETE FROM pileteria.ingresos s
-WHERE s.tipo = 'salida'
-  AND NOT EXISTS (
-    SELECT 1 FROM pileteria.ingresos e
-    WHERE e.visita_id = s.visita_id
-      AND e.tipo = 'entrada'
-  );
+DO $$
+DECLARE
+  v_deleted_count INTEGER;
+BEGIN
+  DELETE FROM pileteria.ingresos s
+  WHERE s.tipo = 'salida'
+    AND NOT EXISTS (
+      SELECT 1 FROM pileteria.ingresos e
+      WHERE e.visita_id = s.visita_id
+        AND e.tipo = 'entrada'
+    );
+
+  GET DIAGNOSTICS v_deleted_count = ROW_COUNT;
+  RAISE NOTICE '[MIGRACIÓN] Salidas huérfanas eliminadas: %', v_deleted_count;
+END $$;
 
 -- 1.3 — Borrar salidas con cuenta_id mismatch respecto a su entrada.
-DELETE FROM pileteria.ingresos s
-USING pileteria.ingresos e
-WHERE s.tipo = 'salida'
-  AND e.tipo = 'entrada'
-  AND s.visita_id = e.visita_id
-  AND s.cuenta_id <> e.cuenta_id;
+DO $$
+DECLARE
+  v_deleted_count INTEGER;
+BEGIN
+  DELETE FROM pileteria.ingresos s
+  USING pileteria.ingresos e
+  WHERE s.tipo = 'salida'
+    AND e.tipo = 'entrada'
+    AND s.visita_id = e.visita_id
+    AND s.cuenta_id <> e.cuenta_id;
+
+  GET DIAGNOSTICS v_deleted_count = ROW_COUNT;
+  RAISE NOTICE '[MIGRACIÓN] Salidas con cuenta_id mismatch eliminadas: %', v_deleted_count;
+END $$;
 
 -- 1.4 — Borrar salidas con piletero_id mismatch respecto a su entrada.
-DELETE FROM pileteria.ingresos s
-USING pileteria.ingresos e
-WHERE s.tipo = 'salida'
-  AND e.tipo = 'entrada'
-  AND s.visita_id = e.visita_id
-  AND s.piletero_id <> e.piletero_id;
+DO $$
+DECLARE
+  v_deleted_count INTEGER;
+BEGIN
+  DELETE FROM pileteria.ingresos s
+  USING pileteria.ingresos e
+  WHERE s.tipo = 'salida'
+    AND e.tipo = 'entrada'
+    AND s.visita_id = e.visita_id
+    AND s.piletero_id <> e.piletero_id;
+
+  GET DIAGNOSTICS v_deleted_count = ROW_COUNT;
+  RAISE NOTICE '[MIGRACIÓN] Salidas con piletero_id mismatch eliminadas: %', v_deleted_count;
+END $$;
 
 -- 1.5 — Borrar salidas con timestamp anterior a su entrada (orden inválido).
-DELETE FROM pileteria.ingresos s
-USING pileteria.ingresos e
-WHERE s.tipo = 'salida'
-  AND e.tipo = 'entrada'
-  AND s.visita_id = e.visita_id
-  AND s."timestamp" < e."timestamp";
+DO $$
+DECLARE
+  v_deleted_count INTEGER;
+BEGIN
+  DELETE FROM pileteria.ingresos s
+  USING pileteria.ingresos e
+  WHERE s.tipo = 'salida'
+    AND e.tipo = 'entrada'
+    AND s.visita_id = e.visita_id
+    AND s."timestamp" < e."timestamp";
+
+  GET DIAGNOSTICS v_deleted_count = ROW_COUNT;
+  RAISE NOTICE '[MIGRACIÓN] Salidas con timestamp anterior a entrada eliminadas: %', v_deleted_count;
+END $$;
 
 -- ============================================================================
 -- PARTE 2: UNIQUE constraint (visita_id, tipo)
