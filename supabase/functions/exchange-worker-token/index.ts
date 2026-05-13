@@ -163,18 +163,32 @@ Deno.serve(async (req: Request) => {
     //    SUPABASE_JWT_SECRET es auto-inyectado por la plataforma Supabase
     //    cloud en todos los deployments. En desarrollo local (CLI v2.x con
     //    edge runtime Docker) NO se inyecta automáticamente — usamos el valor
-    //    default del Supabase CLI local como fallback. En cloud el fallback
-    //    nunca se alcanza porque SUPABASE_JWT_SECRET siempre está presente.
+    //    default del Supabase CLI local SOLO si detectamos un SUPABASE_URL
+    //    apuntando a loopback. En cualquier otro caso, ausencia de
+    //    SUPABASE_JWT_SECRET es un misconfig (devolvemos 500) — nunca firmar
+    //    con un secreto público en cloud.
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-    const jwtSecret =
-      Deno.env.get('SUPABASE_JWT_SECRET') ??
-      'super-secret-jwt-token-with-at-least-32-characters-long';
 
     if (!supabaseUrl || !serviceRoleKey) {
       logError('exchange_worker_token_missing_env', {
         has_url: Boolean(supabaseUrl),
         has_service_key: Boolean(serviceRoleKey),
+      });
+      return errorResponse('Server misconfigured', 500);
+    }
+
+    const envJwtSecret = Deno.env.get('SUPABASE_JWT_SECRET');
+    const isLocalRuntime = /^https?:\/\/(localhost|127\.0\.0\.1|host\.docker\.internal|kong:|0\.0\.0\.0)/i
+      .test(supabaseUrl);
+    const jwtSecret = envJwtSecret ??
+      (isLocalRuntime
+        ? 'super-secret-jwt-token-with-at-least-32-characters-long'
+        : null);
+
+    if (!jwtSecret) {
+      logError('exchange_worker_token_missing_jwt_secret', {
+        supabase_url_host: new URL(supabaseUrl).host,
       });
       return errorResponse('Server misconfigured', 500);
     }
