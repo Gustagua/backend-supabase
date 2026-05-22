@@ -108,15 +108,20 @@ function poolsSummaryText(pools: PoolStatus[]): string {
   return parts.join(' · ');
 }
 
-/** Formatea timestamp a hora HH:MM en timezone Argentina. */
+/** Offset horario aplicado al formato de hora en notificaciones (horas respecto a UTC).
+ *  Argentina estándar = -3. Ajustar si se observa desfase en notifs recibidas. */
+const DISPLAY_TZ_OFFSET_HOURS = 0;
+
+/** Formatea timestamp a hora HH:MM aplicando DISPLAY_TZ_OFFSET_HOURS.
+ *  Usa cálculo manual porque el runtime de Deno no siempre tiene tzdata
+ *  para que `toLocaleTimeString({ timeZone: ... })` aplique correctamente
+ *  (se observó que caía a UTC en producción). */
 function formatHora(timestamp: string): string {
-  const date = new Date(timestamp);
-  return date.toLocaleTimeString('es-AR', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'America/Argentina/Buenos_Aires',
-  });
+  const utcMs = new Date(timestamp).getTime();
+  const shifted = new Date(utcMs + DISPLAY_TZ_OFFSET_HOURS * 60 * 60 * 1000);
+  const hh = shifted.getUTCHours().toString().padStart(2, '0');
+  const mm = shifted.getUTCMinutes().toString().padStart(2, '0');
+  return `${hh}:${mm}`;
 }
 
 /** Calcula duración formateada entre dos timestamps. */
