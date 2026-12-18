@@ -1,0 +1,14 @@
+node_modules/
+.branches/
+.temp/
+supabase/.temp/
+.env
+.env.*
+.claude/settings.local.json
+
+# Migración de datos (GM → Gustagua)
+scripts/migration/.env
+scripts/migration/logs/
+scripts/migration/.migration_recovery/
+__pycache__/
+*.rar

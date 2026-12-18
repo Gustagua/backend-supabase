@@ -1,0 +1,22 @@
+# backend-supabase
+
+Backend Supabase del ecosistema Gustagua: migraciones, RLS, RPCs y Edge Functions
+
+**Estado: migrado desde el monorepo `gustagua`** — repo creado según la nomenclatura de [ADR-001](https://github.com/Gustagua/docs-organizacion/blob/main/docs/decisiones/ADR-001-multi-repo-capa-usuario-plataforma.md); el código y su historial vienen del monorepo original.
+
+## Contexto
+
+Parte del sistema [Gustagua](https://github.com/Gustagua). La arquitectura, los flujos y las decisiones viven en la [documentación de la organización](https://github.com/Gustagua/docs-organizacion).
+
+- Antes: `supabase/` y `scripts/` del monorepo. Docs técnicas del backend en [`docs/`](./docs); el esquema de datos vive en la [doc transversal](https://github.com/Gustagua/docs-organizacion/blob/main/docs/backend/schema.md).
+- Los `front-*` lo consumen directo (supabase client vía [`lib-core`](https://github.com/Gustagua/lib-core)); no hay BFF todavía ([ADR-002](https://github.com/Gustagua/docs-organizacion/blob/main/docs/decisiones/ADR-002-bff-por-aplicacion-diferido.md)).
+- Skills de dominio en `.claude/skills/` (Supabase y mejores prácticas de Postgres, con su procedencia en `skills-lock.json`).
+- Stack: Supabase (Postgres, Auth, Storage, Realtime) y Edge Functions en Deno.
+
+## La RLS es la autoridad de permisos
+
+Toda tabla expuesta lleva **RLS**: es la única barrera real, porque los clientes hablan directo con la base. La clave `service_role` solo existe del lado servidor (Edge Functions, scripts locales); **nunca va al repo ni a un cliente**. Los scripts de `scripts/migration/` leen sus claves de un `.env` ignorado por git (ver `.env.example`): en el monorepo original ese archivo se había commiteado, y **esa clave debe considerarse comprometida y rotarse**.
+
+## Licencia
+
+Uso propio — todos los derechos reservados. Ver [LICENSE](./LICENSE).
