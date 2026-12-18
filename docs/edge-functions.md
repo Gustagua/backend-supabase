@@ -8,6 +8,7 @@ Documentación de las Supabase Edge Functions del proyecto Gustagua.
 supabase/functions/
 ├── _shared/                      # Código compartido
 │   ├── notification-types.ts     # Tipos para notificaciones
+│   ├── auth.ts                   # requireServerCaller: solo service role o x-cron-secret
 │   └── sendable.ts               # Interfaz Sendable para canales
 │
 ├── notify/                       # Gestor principal de notificaciones
@@ -26,12 +27,39 @@ supabase/functions/
 ├── check-overdue-tasks/          # Worker cron tareas atrasadas
 │   └── index.ts
 │
-├── test-notifications/           # Tests del sistema (NO PRODUCCIÓN)
-│   └── index.ts
-│
 └── submit-reporte/               # Procesamiento de reportes
     └── index.ts
 ```
+
+---
+
+## 🔒 Autenticación servidor-a-servidor
+
+`notify`, `notify-ingreso`, `check-overdue-tasks` y `check-overdue-visits` **solo las invoca el servidor**
+(`_shared/auth.ts`, `requireServerCaller`). Se acepta una de dos credenciales:
+
+| Credencial | Cómo se manda | Dónde vive |
+|---|---|---|
+| Service role | `Authorization: Bearer <SUPABASE_SERVICE_ROLE_KEY>` | secret de la función (lo inyecta Supabase) |
+| Secreto de cron | `x-cron-secret: <secreto>` | secret de la función `CRON_SECRET` y Vault `cron_secret` |
+
+Sin credenciales: **401**. Con la anon key, un JWT de usuario o un secreto equivocado: **403**.
+Falla cerrado: si no hay ninguna credencial configurada, nadie pasa. `notifications-inbox` no usa esto:
+valida el JWT del usuario.
+
+Alta del secreto (una vez por proyecto):
+
+```sh
+openssl rand -hex 32                                    # generar el valor
+supabase secrets set CRON_SECRET=<valor>                # Edge Functions
+```
+```sql
+select vault.create_secret('<valor>', 'cron_secret');   -- Vault, para pg_cron y los triggers
+```
+
+`notifications.invoke_check_overdue_tasks()`, `invoke_check_overdue_visits()` y el trigger
+`notify_ingreso_supervisors()` mandan `x-cron-secret` (leído de Vault) además del `Authorization`.
+Si falta el secreto en Vault, mandan solo la service role (la que ya usaban) y siguen funcionando.
 
 ---
 
@@ -261,40 +289,11 @@ Authorization: Bearer <service_key>
 
 ---
 
-## 🧪 test-notifications
+## 🧪 test-notifications (eliminada)
 
-**Edge Function dedicada para testing. NO DEPLOYAR EN PRODUCCIÓN.**
-
-### Endpoints
-
-| Método | Path | Descripción |
-|--------|------|-------------|
-| GET | `/test-notifications/status` | Verificar configuración |
-| POST | `/test-notifications/notify` | Test envío directo |
-| POST | `/test-notifications/overdue` | Simular tarea atrasada |
-| POST | `/test-notifications/escalation` | Test todos los niveles |
-
-### Test de Status
-
-```bash
-GET /functions/v1/test-notifications/status
-```
-
-Verifica:
-- Conexión a Supabase
-- Usuario de prueba disponible
-- Templates configurados
-- Variables de entorno
-- Servicios externos
-
-### Test de Escalamiento
-
-```bash
-POST /functions/v1/test-notifications/escalation
-{ "recipient_id": "uuid" }  # Opcional, usa debug@debug.com
-```
-
-Envía 3 notificaciones simulando 1, 3 y 7 días de atraso para verificar que las reglas de escalamiento funcionan.
+La función de pruebas `test-notifications` se **borró del repo** (G-03): cualquiera con la anon key podía
+mandar notificaciones reales con ella, y `supabase functions deploy` la subía a producción con el resto.
+Para probar el envío en local, usá `scripts/send-test-notification.ps1` (llama a `notify` con la service role).
 
 ---
 

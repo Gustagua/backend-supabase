@@ -109,9 +109,8 @@
 - [x] Endpoints: `GET /`, `GET /unread`, `POST /read`, `POST /read-all`, `DELETE /:id`
 - [x] RLS: usuarios solo ven sus notificaciones
 
-### 4.5 Edge Function: test-notifications/ ✅
-- [x] Función dedicada para testing (separada de producción)
-- [x] Script PowerShell: `scripts/test-notifications.ps1`
+### 4.5 Edge Function: test-notifications/ (eliminada, G-03)
+- [x] Se borró: se desplegaba con el resto y era invocable con la anon key. Ver `docs/edge-functions.md`.
 
 ### 4.6 Pendiente: Integración GPG Mobile 📱
 - [ ] **Implementar notificaciones inapp en Flutter**

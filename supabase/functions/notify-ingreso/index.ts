@@ -16,6 +16,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient, SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { NotificationPayload } from '../_shared/notification-types.ts';
 import { createAndSendNotification } from '../_shared/notify-service.ts';
+import { requireServerCaller } from '../_shared/auth.ts';
 
 // ============================================================================
 // TYPES
@@ -416,6 +417,10 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+
+  // Solo el servidor (service role o secreto de cron): G-03.
+  const denied = requireServerCaller(req);
+  if (denied) return denied;
 
   if (req.method !== 'POST') {
     return new Response(

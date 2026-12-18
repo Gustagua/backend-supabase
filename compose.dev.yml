@@ -35,3 +35,14 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  # Tests de las Edge Functions (Deno), sin base: `docker compose -f compose.dev.yml run --rm deno test supabase/functions/`.
+  # Imagen oficial de Deno, sin build (no hay dockerfile propio).
+  deno:
+    image: denoland/deno:alpine-2.8.3
+    entrypoint: ["deno"]
+    volumes:
+      - .:/work
+    working_dir: /work
+    environment:
+      DENO_DIR: /tmp/deno

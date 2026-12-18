@@ -13,8 +13,6 @@
 #     .\send-test-notification.ps1 -UserId <uuid>
 #     .\send-test-notification.ps1 -UserId <uuid> -Channels "inapp,push" -Priority high
 #
-#   Para tests automatizados usar: .\test-notifications.ps1
-#
 # REQUISITOS:
 #   - Supabase local corriendo: supabase start
 #   - Edge Functions corriendo: supabase functions serve --env-file supabase/.env.local
