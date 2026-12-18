@@ -1,7 +1,7 @@
 -- pgTAP: issue #9 (G-08). Privilegios y search_path de las SECURITY DEFINER, y que siguen funcionando
 -- con search_path vacío (los cuerpos de plpgsql se resuelven al ejecutar: hay que correrlos).
 BEGIN;
-SELECT plan(23);
+SELECT plan(36);
 
 -- ---- Privilegios (consultas puntuales; el invariante general está en 00_esquema.sql)
 SELECT is((SELECT count(*)::int FROM unnest(ARRAY[
@@ -99,6 +99,38 @@ SELECT lives_ok($$INSERT INTO pileteria.reportes (piscina_id, piletero_id, clien
   VALUES (9901, '00000000-0000-0000-0000-0000000009c3', 'cli-9-1', 'bueno', now())$$, 'insertar un reporte dispara log_reporte_change');
 SELECT is((SELECT count(*)::int FROM audit.reporte_log WHERE datos->>'client_local_id' = 'cli-9-1'), 1, 'log_reporte_change registró el evento');
 SELECT lives_ok($$UPDATE pileteria.piscinas SET nombre = 'Pisc 9b' WHERE id = 9901$$, 'actualizar una piscina dispara track_catalog_change');
+
+-- ---- RPC del piletero que escribe (add_product_to_report) con search_path vacío: llega al INSERT
+-- y el FK de un item inexistente se traduce en INVALID_ITEM (no en INTERNAL_ERROR por un nombre sin resolver).
+SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000009c3', true);
+SET LOCAL ROLE authenticated;
+SELECT is((pileteria.add_product_to_report(
+    (SELECT id FROM pileteria.reportes WHERE client_local_id = 'cli-9-1'), -1, 1, 'x', 'y', now(), 'k-9-1'))->>'error',
+  'INVALID_ITEM', 'add_product_to_report() llega al INSERT con search_path vacío');
+RESET ROLE;
+
+-- ---- issue_worker_token (service_role) con search_path vacío
+SET LOCAL ROLE service_role;
+SELECT is((SELECT count(*)::int FROM public.issue_worker_token(
+    '00000000-0000-0000-0000-0000000009c3', 'hash-9-1', now() + interval '1 day', 'dev', 5)), 1, 'issue_worker_token() emite un token');
+RESET ROLE;
+SELECT is((SELECT count(*)::int FROM public.worker_tokens WHERE token_hash = 'hash-9-1'), 1, 'el token quedó guardado');
+
+-- ---- Funciones invoker que también quedaron con search_path vacío
+SELECT is(array_length(worker.get_admins(), 1), 1, 'worker.get_admins() devuelve el admin');
+SELECT is(worker.get_users_by_role_for_cuenta('10000000-0000-0000-0000-000000000901', 'piletero'),
+  ARRAY['00000000-0000-0000-0000-0000000009c3']::uuid[], 'worker.get_users_by_role_for_cuenta() devuelve el piletero de la cuenta');
+SELECT is(pileteria.calcular_estado_medicion(-1, 1), 'sin_rango', 'calcular_estado_medicion() resuelve sus tablas');
+SELECT is(notifications.mark_as_read(-1, '00000000-0000-0000-0000-0000000009c3'), false, 'notifications.mark_as_read() corre');
+SELECT is((SELECT count(*)::int FROM notifications.get_unread('00000000-0000-0000-0000-0000000009c3')), 0, 'notifications.get_unread() corre');
+SELECT is(notifications.mark_all_as_read('00000000-0000-0000-0000-0000000009c3'), 0, 'notifications.mark_all_as_read() corre');
+SELECT is(notifications.delete_read_notifications('00000000-0000-0000-0000-0000000009c3'), 0, 'notifications.delete_read_notifications() corre');
+SELECT is(notifications.delete_all_notifications('00000000-0000-0000-0000-0000000009c3'), 0, 'notifications.delete_all_notifications() corre');
+SELECT throws_ok($$SELECT notifications.create_from_template('no-existe-9', '00000000-0000-0000-0000-0000000009c3')$$,
+  'P0001', 'Template not found: no-existe-9', 'notifications.create_from_template() corre y valida el template');
+SELECT throws_ok($$INSERT INTO pileteria.ingresos (visita_id, piletero_id, cuenta_id, tipo)
+  VALUES ('20000000-0000-0000-0000-000000000901', '00000000-0000-0000-0000-0000000009c3', '10000000-0000-0000-0000-000000000901', 'salida')$$,
+  '23503', NULL, 'el trigger validate_ingreso_pair() corre y rechaza una salida sin entrada');
 
 SELECT * FROM finish();
 ROLLBACK;
