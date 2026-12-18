@@ -33,6 +33,15 @@ docker compose -p mi-agente -f compose.dev.yml down -v     # tirar la base
 - La base usa `public.ecr.aws/supabase/postgres` 17.x, la misma que Supabase; las migraciones se aplican con `psql` en orden de nombre.
 - Tests pgTAP en `supabase/tests/`.
 
+## Imágenes de reportes (`submit_reporte`)
+
+`pileteria.submit_reporte` solo acepta URLs de imágenes del Storage propio (`<supabase_url>/storage/v1/object/...`) o de los hosts de R2/CDN que el servidor tenga configurados. **Antes de aplicar la migración `20261218160000` en un proyecto**, cargá los hosts de `R2_PUBLIC_BASE` (lista separada por comas, sin esquema = `https://`); sin esto, los reportes con fotos de R2 se rechazan (`success=false`):
+
+```sql
+select vault.create_secret('cdn.gustagua.com,media.gustagua.com', 'imagenes_hosts_permitidos');
+-- o, por GUC: alter database postgres set app.settings.imagenes_hosts_permitidos = 'cdn.gustagua.com,media.gustagua.com';
+```
+
 ## Licencia
 
 Uso propio — todos los derechos reservados. Ver [LICENSE](./LICENSE).
