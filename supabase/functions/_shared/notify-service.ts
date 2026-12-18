@@ -3,7 +3,7 @@
  *
  * Lógica de negocio para crear, distribuir y registrar notificaciones.
  * Importado por notify/index.ts (HTTP), notify-ingreso, check-overdue-tasks,
- * check-overdue-visits, y test-notifications.
+ * y check-overdue-visits.
  */
 
 import { SupabaseClient } from "jsr:@supabase/supabase-js@2";

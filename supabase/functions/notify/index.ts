@@ -25,6 +25,7 @@ import {
 
 import { isValidChannel } from "./channels/index.ts";
 import { createAndSendNotification, sendFromTemplate, sendBatch } from "../_shared/notify-service.ts";
+import { requireServerCaller } from "../_shared/auth.ts";
 
 // ============================================================================
 // CORS
@@ -124,6 +125,10 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+
+  // Solo el servidor (service role o secreto de cron): G-03.
+  const denied = requireServerCaller(req);
+  if (denied) return denied;
   
   // Solo POST
   if (req.method !== 'POST') {
