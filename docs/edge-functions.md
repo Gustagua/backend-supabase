@@ -27,6 +27,9 @@ supabase/functions/
 ├── check-overdue-tasks/          # Worker cron tareas atrasadas
 │   └── index.ts
 │
+├── create-worker/                # Alta de trabajadores (solo admin)
+│   └── index.ts, handler.ts, validate.ts
+│
 └── submit-reporte/               # Procesamiento de reportes
     └── index.ts
 ```
@@ -307,6 +310,30 @@ Para probar el envío en local, usá `scripts/send-test-notification.ps1` (llama
 - [ ] Procesamiento de imágenes
 - [ ] Actualización de última ejecución de tareas
 - [ ] Notificación a supervisores (opcional)
+
+---
+
+## 👷 create-worker
+
+Crea un trabajador (usuario de Auth, perfil, roles y cuentas). **Solo un admin** puede llamarla
+(decisión de Cristian, 18/12/2026: solo un admin crea trabajadores y da roles, incluido `admin`).
+
+Orden de los chequeos (falla cerrado): método (405), `Authorization` (401), JWT válido (401),
+el que llama tiene el rol `admin` (RPC `has_any_role` con su propio JWT; si no: **403**, y si no se
+pudo verificar: 500), y recién ahí el payload (400).
+
+Payload (`POST`, JSON):
+
+| Campo | Regla |
+|---|---|
+| `email`, `password`, `nombre` | requeridos; email con formato válido; contraseña de 8 a 72 caracteres |
+| `apellido`, `telefono` | opcionales, texto de hasta 200 caracteres |
+| `roles` | opcional; cada código dentro de `admin`, `piletero`, `supervisor_pileteria`, `gestor_stock` (otro código: 400) |
+| `cuentas` | opcional; lista de UUID de `clients.cuentas` |
+
+Si falla el perfil, los roles o las cuentas, se borra el usuario creado (no quedan trabajadores a medias).
+Código: `handler.ts` (flujo, con dependencias inyectadas), `validate.ts` (payload) e `index.ts` (cableado a Supabase);
+tests en `handler_test.ts`.
 
 ---
 
