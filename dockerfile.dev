@@ -1,0 +1,23 @@
+# syntax=docker/dockerfile:1
+# Entorno de desarrollo de backend-supabase: Supabase CLI + cliente de Postgres + pgTAP (pg_prove).
+# No hace falta nada en el host salvo Docker.
+#
+#   bash bin/check.sh                                              # migraciones desde cero + pgTAP
+#   docker compose -f compose.dev.yml run --rm cli bash scripts/db-migrate.sh
+FROM debian:bookworm-slim
+
+ARG SUPABASE_CLI_VERSION=3.7.0
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+       ca-certificates curl git postgresql-client libtap-parser-sourcehandler-pgtap-perl \
+  && rm -rf /var/lib/apt/lists/*
+
+RUN arch="$(dpkg --print-architecture)" \
+  && curl -fsSL "https://github.com/supabase/cli/releases/download/v${SUPABASE_CLI_VERSION}/supabase_linux_${arch}.tar.gz" \
+     | tar -xz -C /usr/local/bin supabase \
+  && supabase --version
+
+WORKDIR /work
+ENTRYPOINT []
+CMD ["bash"]

@@ -1,0 +1,37 @@
+services:
+  db:
+    # Misma imagen que Supabase en producción (roles, schema auth/storage, extensiones, pgTAP).
+    # Coincide con major_version = 17 de supabase/config.toml.
+    image: public.ecr.aws/supabase/postgres:17.12.0.000
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_HOST_AUTH_METHOD: md5
+    # Sin puerto publicado: el contenedor `cli` llega por la red de compose y varios agentes
+    # pueden correr a la vez con `-p` distinto sin pelearse por un puerto del host.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  cli:
+    build:
+      context: .
+      dockerfile: dockerfile.dev
+    # Una imagen por repo (misma con cualquier `-p`); prefijo gustagua-: backend-supabase-dev ya la usan otras orgs.
+    image: gustagua-backend-supabase-dev:latest
+    volumes:
+      - .:/work
+    working_dir: /work
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: postgres
+      PGSSLMODE: disable
+      # sslmode=disable: `supabase --db-url` exige TLS y la base local no lo tiene.
+      DB_URL: postgresql://postgres:postgres@db:5432/postgres?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy

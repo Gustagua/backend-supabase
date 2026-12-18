@@ -1,0 +1,5 @@
+.git
+scripts/migration/.env
+scripts/migration/logs
+scripts/migration/.migration_recovery
+**/node_modules
