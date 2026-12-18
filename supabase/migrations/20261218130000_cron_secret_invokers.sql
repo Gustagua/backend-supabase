@@ -243,3 +243,12 @@ COMMENT ON FUNCTION notifications.notify_ingreso_supervisors() IS
 'Trigger que notifica supervisores en entrada/salida (via notify-ingreso edge function).
 URL: GUC app.settings.supabase_url > vault.supabase_url > vault.BACK_URL.
 Credenciales: service_role_key y x-cron-secret (GUC app.settings.* > Vault). Si falta URL o service role key, WARNING y skip.';
+
+-- ----------------------------------------------------------------------------
+-- Solo el servidor las ejecuta: el schema `notifications` está expuesto por la API
+-- y estas funciones mandan la service role + el secreto de cron. pg_cron y los
+-- triggers corren como su dueño (postgres), así que no necesitan EXECUTE de la API.
+-- ----------------------------------------------------------------------------
+REVOKE ALL ON FUNCTION notifications.invoke_check_overdue_tasks() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION notifications.invoke_check_overdue_visits() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION notifications.notify_ingreso_supervisors() FROM PUBLIC, anon, authenticated;

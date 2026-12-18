@@ -1,7 +1,7 @@
 -- pgTAP: los invocadores de las Edge Functions server-only mandan x-cron-secret desde Vault (G-03).
 -- pg_net no está en la base de pruebas: se simula net.http_post dentro de la transacción (se revierte al final).
 BEGIN;
-SELECT plan(14);
+SELECT plan(23);
 
 CREATE SCHEMA net;
 CREATE TABLE net.capturas (id serial PRIMARY KEY, url text, headers jsonb, body jsonb);
@@ -18,6 +18,17 @@ SELECT is(has_function_privilege('authenticated', 'notifications.server_secret(t
 SELECT is((SELECT count(*)::int FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
            WHERE p.oid = 'notifications.server_secret(text, text)'::regprocedure AND a.grantee = 0),
   0, 'PUBLIC no puede ejecutar server_secret');
+
+-- Los invocadores mandan la service role y el secreto de cron: la API no los puede ejecutar.
+SELECT is(has_function_privilege(r, f, 'EXECUTE'), false, format('%s no puede ejecutar %s', r, f))
+FROM unnest(ARRAY['notifications.invoke_check_overdue_tasks()', 'notifications.invoke_check_overdue_visits()',
+                  'notifications.notify_ingreso_supervisors()']) AS f,
+     unnest(ARRAY['anon', 'authenticated']) AS r;
+SELECT is((SELECT count(*)::int FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+           WHERE p.oid = f::regprocedure AND a.grantee = 0),
+  0, format('PUBLIC no puede ejecutar %s', f))
+FROM unnest(ARRAY['notifications.invoke_check_overdue_tasks()', 'notifications.invoke_check_overdue_visits()',
+                  'notifications.notify_ingreso_supervisors()']) AS f;
 
 -- Config de servidor por GUC (como en local): URL y service role.
 SELECT set_config('app.settings.supabase_url', 'http://backend.test', true);
