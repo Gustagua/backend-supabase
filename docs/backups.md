@@ -11,7 +11,7 @@ Decisiones de Cristian (18/12/2026), issue #14: plan **gratuito** de Supabase (s
 | Datos de `storage` (buckets y la **metadata** de `storage.objects`: nombre, bucket, tamaño), sin `storage.migrations` | **Vault** (`vault.secrets`: `cron_secret`, `imagenes_hosts_permitidos`…): son secretos y, además, están cifrados con una clave que no sale de Supabase. Hay que volver a cargarlos (ver «Restaurar», paso 3) |
 | Secuencias (los `id` siguen donde estaban) | Configuración de Auth, secretos de las Edge Functions y GUC (`app.settings.*`): se vuelven a cargar a mano |
 
-Si se quiere sacar la metadata de `storage.objects`, `BACKUP_INCLUIR_STORAGE_OBJECTS=0`.
+**La copia no lleva fotos**: ni sus bytes (no están en Postgres) ni archivos de Storage. Sí lleva la metadata de `storage.objects` (información, no imágenes) y las URLs de las fotos de `pileteria.reporte_imagenes`; decisión del agente de decisiones (§2, por el precedente «Rot. copias» de Cristian), http://localhost:3000/Gustagua/backend-supabase/issues/14#issuecomment-3029. Por defecto `BACKUP_INCLUIR_STORAGE_OBJECTS=1`; con `0` se saca también la metadata.
 
 ## Qué es una copia
 
