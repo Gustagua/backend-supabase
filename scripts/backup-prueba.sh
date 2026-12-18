@@ -84,6 +84,19 @@ psql "$URL" -Atqc "select count(*) from auth.users where email = 'piletero@prueb
 psql "$URL" -Atqc "select nombre from worker.profiles where id = '00000000-0000-0000-0000-0000000000a1'" | grep -qx 'Admin ñandú' || fallo "no volvió el perfil (o se rompió la codificación)"
 ok "restaurada: $FILAS filas en $(grep -vc '^seq:' "$ANTES") tablas, conteos y secuencias iguales"
 
+# Si pg_restore falla, el destino queda intacto (antes se commiteaba el TRUNCATE y salía con 0): un pg_restore falso que siempre falla.
+mkdir -p "$TMP/falso" && printf '#!/bin/sh\necho "pg_restore falso: error" >&2\nexit 1\n' > "$TMP/falso/pg_restore" && chmod +x "$TMP/falso/pg_restore"
+PATH="$TMP/falso:$PATH" RESTAURAR_DB_URL="$URL" bash scripts/backup-restaurar.sh --confirmo-vaciar-destino "$COPIA" 2>/dev/null \
+  && fallo "restaurar.sh salió con 0 aunque pg_restore falló"
+{ bkp_conteos "$URL"; bkp_secuencias "$URL" | sed 's/^/seq:/'; } | diff "$ANTES" - >/dev/null || fallo "una restauración fallida modificó la base"
+ok "si pg_restore falla, no toca la base y sale con error"
+
+# TLS: una URL sin sslmode se fuerza a require; una con sslmode se respeta.
+[ "$(bkp_url_segura 'postgresql://u:p@h:5432/postgres')" = 'postgresql://u:p@h:5432/postgres?sslmode=require' ] || fallo "bkp_url_segura sin consulta"
+[ "$(bkp_url_segura 'postgresql://u:p@h/postgres?application_name=x')" = 'postgresql://u:p@h/postgres?application_name=x&sslmode=require' ] || fallo "bkp_url_segura con consulta"
+[ "$(bkp_url_segura 'postgresql://u:p@h/postgres?sslmode=disable')" = 'postgresql://u:p@h/postgres?sslmode=disable' ] || fallo "bkp_url_segura respeta sslmode"
+ok "las conexiones sin sslmode se fuerzan a TLS (require)"
+
 # --- 2. Prueba del destino
 bash scripts/backup.sh --probar-destino 2>/dev/null || fallo "--probar-destino"
 ok "destino: subir, listar, bajar y borrar"

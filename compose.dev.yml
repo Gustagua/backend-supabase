@@ -47,13 +47,14 @@ services:
     volumes:
       - .:/work
     working_dir: /work
+    # Sin PGSSLMODE: el job real habla con Supabase y las conexiones llevan TLS (backup-lib.sh fuerza sslmode=require si la URL no dice nada).
+    # La base local `db` no tiene TLS: backup-prueba.sh lo pide en sus URLs (sslmode=disable).
     environment:
       PGHOST: db
       PGPORT: "5432"
       PGUSER: postgres
       PGPASSWORD: postgres
       PGDATABASE: postgres
-      PGSSLMODE: disable
     depends_on:
       db:
         condition: service_healthy

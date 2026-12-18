@@ -15,6 +15,17 @@ bkp_die() { echo "[backup] ERROR: $*" >&2; exit 1; }
 
 bkp_requerir() { for v in "$@"; do [ -n "${!v:-}" ] || bkp_die "falta la variable $v (ver docs/backups.md)"; done; }
 
+# Normaliza una URL de conexión: tiene que ser postgres(ql)://… y, si no dice nada de TLS, se fuerza sslmode=require para que ni la clave
+# ni los datos (auth, datos personales) viajen en texto plano hacia Supabase. Quien quiera otra cosa (la base local) lo escribe en la URL.
+bkp_url_segura() {
+  case "$1" in postgres://*|postgresql://*) ;; *) bkp_die "la conexión tiene que ser una URL postgresql://…" ;; esac
+  case "$1" in
+    *sslmode=*) printf '%s' "$1" ;;
+    *\?*) printf '%s&sslmode=require' "$1" ;;
+    *) printf '%s?sslmode=require' "$1" ;;
+  esac
+}
+
 # El cliente tiene que ser de la misma versión mayor que el servidor o más nueva.
 # Devuelve 0 si pg_dump puede volcar la base de $1 (URL de conexión), 1 si no.
 bkp_cliente_compatible() {
@@ -97,7 +108,8 @@ bkp_dest_put() {
 bkp_dest_list() {
   case "$BKP_DESTINO" in
     dir:*) (cd "${BKP_DESTINO#dir:}" 2>/dev/null && find "$1" -type f 2>/dev/null | LC_ALL=C sort) || true ;;
-    r2) _bkp_r2 "?list-type=2&prefix=$1" | grep -o '<Key>[^<]*</Key>' | sed -E 's#</?Key>##g' | LC_ALL=C sort ;;
+    # El prefijo va con `/` codificado (%2F): SigV4 canoniza así la consulta y curl firma lo que recibe tal cual.
+    r2) _bkp_r2 "?list-type=2&prefix=${1//\//%2F}" | grep -o '<Key>[^<]*</Key>' | sed -E 's#</?Key>##g' | LC_ALL=C sort ;;
   esac
 }
 

@@ -41,6 +41,7 @@ if [ "${1:-}" = "--probar-destino" ]; then
 fi
 
 bkp_requerir BACKUP_DB_URL
+BACKUP_DB_URL="$(bkp_url_segura "$BACKUP_DB_URL")"
 bkp_cliente_compatible "$BACKUP_DB_URL" || bkp_die "no puedo conectar a la base o pg_dump es más viejo que el servidor (hace falta el cliente 17: usá el contenedor backup)"
 
 N="gustagua-db-$AHORA"

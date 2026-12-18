@@ -31,6 +31,8 @@ Adentro (cifrado con AES-256-CBC, clave derivada con PBKDF2 de la frase de `BACK
 3. La **frase de cifrado** (larga, al azar) en el gestor de contraseñas y en el archivo del job.
 4. La **cadena de conexión** a la base con el rol `postgres` (Supabase, Connect). El plan gratuito entrega la conexión directa solo por IPv6: si el host del job no tiene IPv6, usá la cadena del **Session pooler** (puerto 5432).
 
+Si la cadena no trae `sslmode`, los scripts agregan `sslmode=require`: ni la clave ni los datos viajan sin cifrar.
+
 Todo esto va en un archivo de variables **fuera del repo** (`scripts/backup.env.example` es el molde).
 
 ## Cómo corre

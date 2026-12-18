@@ -24,6 +24,7 @@ for a in "$@"; do
 done
 [ -n "$ORIGEN" ] || bkp_die "uso: backup-restaurar.sh --confirmo-vaciar-destino [--estricto] <copia.tar.enc | r2:<clave>>"
 bkp_requerir RESTAURAR_DB_URL BACKUP_CLAVE_ARCHIVO
+RESTAURAR_DB_URL="$(bkp_url_segura "$RESTAURAR_DB_URL")"
 DESTINO_DESC="$(psql "$RESTAURAR_DB_URL" -Atqc "select current_database() || ' en ' || coalesce(inet_server_addr()::text, 'socket')")" || bkp_die "no conecto a RESTAURAR_DB_URL"
 [ "$CONFIRMO" = 1 ] || bkp_die "esto VACÍA las tablas de negocio, auth y storage de: $DESTINO_DESC. Repetí con --confirmo-vaciar-destino si es la base que querés reconstruir."
 
@@ -40,14 +41,18 @@ D="$(find "$TMP" -mindepth 1 -maxdepth 1 -type d | head -n1)"
 bkp_log "copia $(basename "$D") verificada; restaurando en $DESTINO_DESC"
 
 bkp_cliente_compatible "$RESTAURAR_DB_URL" || bkp_die "pg_restore/psql más viejos que el servidor destino (usá el contenedor backup)"
+# Primero se genera la carga completa; si pg_restore falla se aborta ANTES de tocar el destino. Después va todo en una transacción:
+# COMMIT solo si psql llegó hasta el final (con ON_ERROR_STOP un error corta el script y la transacción se revierte).
+pg_restore --data-only --no-owner --file="$TMP/carga.sql" "$D/datos.dump" || bkp_die "pg_restore no pudo leer los datos de la copia; no toqué el destino"
 {
   echo "BEGIN;"
   # Sin disparadores ni FK durante la carga (los datos ya son consistentes): no se re-ejecutan triggers sobre filas restauradas.
   echo "SET LOCAL session_replication_role = replica;"
   echo "TRUNCATE $(bkp_tablas "$RESTAURAR_DB_URL" | paste -sd, -) CASCADE;"
-  pg_restore --data-only --no-owner --file=- "$D/datos.dump"
+  cat "$TMP/carga.sql"
   echo "COMMIT;"
-} | psql "$RESTAURAR_DB_URL" -v ON_ERROR_STOP=1 -q >/dev/null || bkp_die "falló la carga; la transacción se revirtió (el destino quedó como estaba)"
+} > "$TMP/restaurar.sql"
+psql "$RESTAURAR_DB_URL" -v ON_ERROR_STOP=1 -q -f "$TMP/restaurar.sql" >/dev/null || bkp_die "falló la carga; la transacción se revirtió (el destino quedó como estaba)"
 
 bkp_conteos "$RESTAURAR_DB_URL" > "$TMP/conteos.restaurado.tsv"
 bkp_secuencias "$RESTAURAR_DB_URL" > "$TMP/secuencias.restaurado.tsv"
