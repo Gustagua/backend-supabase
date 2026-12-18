@@ -1,0 +1,19 @@
+# syntax=docker/dockerfile:1
+# Imagen de las copias de seguridad de la base (scripts/backup*.sh): pg_dump/pg_restore/psql 17 (la misma versión mayor que
+# Supabase; un pg_dump más viejo que el servidor se niega a volcar), openssl (cifrado) y curl (R2 por la API S3).
+# Aparte de dockerfile.dev: esa imagen trae el cliente 15 de Debian, que no sirve para volcar un Postgres 17.
+#
+#   docker compose -f compose.dev.yml build backup                       # una sola vez
+#   docker compose -f compose.dev.yml run --rm --no-deps --env-from-file <archivo> backup bash scripts/backup.sh
+FROM debian:bookworm-slim
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates curl openssl postgresql-common \
+  && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+  && apt-get install -y --no-install-recommends postgresql-client-17 \
+  && rm -rf /var/lib/apt/lists/* \
+  && pg_dump --version
+
+WORKDIR /work
+ENTRYPOINT []
+CMD ["bash"]

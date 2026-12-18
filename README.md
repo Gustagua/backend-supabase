@@ -32,7 +32,12 @@ docker compose -p mi-agente -f compose.dev.yml down -v     # tirar la base
 - La imagen `gustagua-backend-supabase-dev:latest` es una por repo: `-p` propio aísla contenedores y base; `docker compose build` solo cuando cambia `dockerfile.dev`.
 - La base usa `public.ecr.aws/supabase/postgres` 17.x, la misma que Supabase; las migraciones se aplican con `psql` en orden de nombre.
 - Tests pgTAP en `supabase/tests/`.
+- Las copias de seguridad usan su propia imagen (`dockerfile.backup`, cliente Postgres 17): `docker compose -f compose.dev.yml build backup` una vez, y `… run --rm backup bash scripts/backup-prueba.sh`.
 - CI de PR: `.forgejo/workflows/ci.yml` corre `bin/check.sh` (en modo `CI_SIN_COMPOSE=1`, con la base como servicio del job) en cada PR a `develop`, `staging` y `production`; el status es `ci / check (pull_request)`.
+
+## Copias de seguridad
+
+La base se copia **fuera de Supabase** (volcado de datos cifrado a un bucket de R2 aparte, 4 semanales y 3 mensuales) con `scripts/backup.sh`, y se restaura con `scripts/backup-restaurar.sh`. El runbook (qué entra y qué no, secretos, cómo correrlo y cómo reconstruir la base) está en [`docs/backups.md`](./docs/backups.md); `bin/check.sh` prueba una copia real y su restauración con conteos iguales.
 
 ## Imágenes de reportes (`submit_reporte`)
 

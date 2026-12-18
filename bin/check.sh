@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Check del repo: tests Deno de las Edge Functions + Postgres de Supabase desde cero + migraciones + pgTAP + lint; hace `down -v` antes y después.
+# Check del repo: tests Deno de las Edge Functions + Postgres de Supabase desde cero + migraciones + pgTAP + lint + prueba de copia/restauración; hace `down -v` antes y después.
 # Desde la raíz: bash bin/check.sh   (con la cola de la PC: docker-slot.sh backend-supabase -- bash bin/check.sh)
 #
 # Modo CI (CI_SIN_COMPOSE=1, lo fija .forgejo/workflows/ci.yml): el job ya corre dentro de un contenedor con psql, pg_prove y deno,
@@ -12,6 +12,8 @@ if [ "${CI_SIN_COMPOSE:-}" = "1" ]; then
   # La imagen del job no trae la Supabase CLI: el invariante de search_path lo cubre 00_esquema.sql.
   if command -v supabase >/dev/null 2>&1; then bash scripts/db-lint.sh; fi
   deno test --allow-env supabase/functions/
+  # Copia de seguridad: copia real + restauración + rotación (necesita pg_dump 17; si el entorno trae uno más viejo se omite sola).
+  bash scripts/backup-prueba.sh
   exit 0
 fi
 C="docker compose -f compose.dev.yml"
@@ -21,3 +23,5 @@ $C run --rm cli bash scripts/db-migrate.sh
 $C run --rm cli bash scripts/db-test.sh
 $C run --rm cli bash scripts/db-lint.sh
 $C run --rm deno test --allow-env supabase/functions/
+# Va al final: escribe datos de prueba en la base y la vacía/restaura (la tira el `down -v` del trap). Imagen aparte (dockerfile.backup): cliente 17 + openssl.
+$C run --rm backup bash scripts/backup-prueba.sh

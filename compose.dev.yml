@@ -36,6 +36,28 @@ services:
       db:
         condition: service_healthy
 
+  # Copias de seguridad de la base (scripts/backup*.sh): cliente Postgres 17 + openssl + curl (ver dockerfile.backup).
+  # El check lo usa contra `db` (scripts/backup-prueba.sh). El job real corre con --no-deps y la base de producción en BACKUP_DB_URL
+  # (docs/backups.md).
+  backup:
+    build:
+      context: .
+      dockerfile: dockerfile.backup
+    image: gustagua-backend-supabase-backup:latest
+    volumes:
+      - .:/work
+    working_dir: /work
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: postgres
+      PGSSLMODE: disable
+    depends_on:
+      db:
+        condition: service_healthy
+
   # Tests de las Edge Functions (Deno), sin base: `docker compose -f compose.dev.yml run --rm deno test supabase/functions/`.
   # Imagen oficial de Deno, sin build (no hay dockerfile propio).
   deno:
