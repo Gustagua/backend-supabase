@@ -49,12 +49,16 @@ jobs:
       PGSSLMODE: disable
       DENO_DIR: /tmp/deno
     steps:
-      - name: Herramientas (git, psql, pg_prove)
+      - name: Herramientas (git, psql 17, pg_prove, openssl, curl)
         run: |
           set -euo pipefail
           apt-get update -qq
+          # Cliente 17 del repo oficial de PostgreSQL: el de Debian es más viejo que el servidor y pg_dump se niega a volcarlo
+          # (lo usa scripts/backup-prueba.sh; si faltara, esa prueba se omite sola).
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates curl postgresql-common
+          /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            ca-certificates git postgresql-client libtap-parser-sourcehandler-pgtap-perl
+            git openssl postgresql-client-17 libtap-parser-sourcehandler-pgtap-perl
 
       - name: Checkout del PR
         env:
