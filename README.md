@@ -32,6 +32,7 @@ docker compose -p mi-agente -f compose.dev.yml down -v     # tirar la base
 - La imagen `gustagua-backend-supabase-dev:latest` es una por repo: `-p` propio aísla contenedores y base; `docker compose build` solo cuando cambia `dockerfile.dev`.
 - La base usa `public.ecr.aws/supabase/postgres` 17.x, la misma que Supabase; las migraciones se aplican con `psql` en orden de nombre.
 - Tests pgTAP en `supabase/tests/`.
+- CI de PR: `.forgejo/workflows/ci.yml` corre `bin/check.sh` (en modo `CI_SIN_COMPOSE=1`, con la base como servicio del job) en cada PR a `develop`, `staging` y `production`; el status es `ci / check (pull_request)`.
 
 ## Imágenes de reportes (`submit_reporte`)
 

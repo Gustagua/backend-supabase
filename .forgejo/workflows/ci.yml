@@ -1,0 +1,89 @@
+# CI de PR (Forgejo Actions): corre bin/check.sh (migraciones desde cero + pgTAP + tests Deno de las Edge Functions).
+#
+# El contexto de status resultante es «ci / check (pull_request)»: es el que se marca como requerido
+# en la protección de las ramas develop, staging y production.
+#
+# Runner: el de instancia (ciespoolsmart-local, label `docker`). El job corre DENTRO de un contenedor con deno
+# y la base es un servicio del job (la misma imagen de Supabase que compose.dev.yml), así que no usa Docker anidado
+# ni docker-slot; la capacidad la regula el runner (capacity del runner). Por eso bin/check.sh corre en modo
+# CI_SIN_COMPOSE=1: aplica las mismas scripts/db-migrate.sh y scripts/db-test.sh y el mismo `deno test`.
+#
+# Si cambia la imagen de Postgres, cambiarla también en compose.dev.yml; la de Deno, en el servicio `deno` de compose.dev.yml.
+name: ci
+
+on:
+  pull_request:
+    branches:
+      - develop
+      - staging
+      - production
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: docker
+    timeout-minutes: 20
+    container:
+      image: denoland/deno:debian-2.8.3
+    services:
+      db:
+        image: public.ecr.aws/supabase/postgres:17.12.0.000
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_HOST_AUTH_METHOD: md5
+        options: >-
+          --health-cmd "pg_isready -U postgres -h 127.0.0.1"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      CI_SIN_COMPOSE: "1"
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: postgres
+      PGSSLMODE: disable
+      DENO_DIR: /tmp/deno
+    steps:
+      - name: Herramientas (git, psql, pg_prove)
+        run: |
+          set -euo pipefail
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            ca-certificates git postgresql-client libtap-parser-sourcehandler-pgtap-perl
+
+      - name: Checkout del PR
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory '*'
+          # Dentro de la red del runner el Forgejo se llama «forgejo» (la URL pública es localhost y no resuelve desde el job).
+          case "$SERVER_URL" in
+            http://localhost:*|http://127.0.0.1:*) SERVER_URL="http://forgejo:3000" ;;
+          esac
+          AUTH="Authorization: Basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git init -q .
+          git remote add origin "$SERVER_URL/$REPO.git"
+          git -c "http.extraheader=$AUTH" fetch --depth=1 origin "$REF"
+          git checkout -q FETCH_HEAD
+          git log -1 --oneline
+
+      - name: Esperar a la base
+        run: |
+          for i in $(seq 1 60); do
+            pg_isready -q && exit 0
+            sleep 2
+          done
+          echo "la base no levantó" >&2
+          exit 1
+
+      - name: Check (bin/check.sh)
+        run: bash bin/check.sh
