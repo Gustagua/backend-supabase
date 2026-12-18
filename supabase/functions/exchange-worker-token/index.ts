@@ -22,6 +22,7 @@
 // Solo requiere el header `apikey` (publishable o anon).
 
 import { createClient } from 'jsr:@supabase/supabase-js@2';
+import { estadoUsuario } from './user_status.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -245,6 +246,36 @@ Deno.serve(async (req: Request) => {
     }
 
     const user = userData.user;
+
+    // 4b. El usuario tiene que seguir activo y sin baneo (G-09 / SEC-11): un
+    //     trabajador dado de baja no canjea aunque su token no esté revocado.
+    const { data: perfil, error: perfilError } = await admin
+      .schema('worker')
+      .from('profiles')
+      .select('activo')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    if (perfilError) {
+      logError('exchange_worker_token_profile_lookup_failed', {
+        token_id: tokenRow.id,
+        error: perfilError.message,
+      });
+      return errorResponse('Internal error', 500);
+    }
+
+    const estado = estadoUsuario({
+      perfilActivo: perfil ? perfil.activo === true : null,
+      bannedUntil: (user as { banned_until?: string | null }).banned_until,
+    });
+    if (estado !== 'ok') {
+      logWarn('exchange_worker_token_user_not_allowed', {
+        token_id: tokenRow.id,
+        user_id: user.id,
+        estado,
+      });
+      return errorResponse('User inactive', 401, 'user_inactive');
+    }
 
     // 5. Firmar el access token JWT con HS256.
     const signed = await signAccessTokenJwt({
