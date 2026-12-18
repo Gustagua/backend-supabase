@@ -43,6 +43,8 @@ select vault.create_secret('cdn.gustagua.com,media.gustagua.com', 'imagenes_host
 -- o, por GUC: alter database postgres set app.settings.imagenes_hosts_permitidos = 'cdn.gustagua.com,media.gustagua.com';
 ```
 
+Desde la migración `20261218180000`, la política INSERT de `pileteria.reporte_imagenes` aplica la misma validación (`pileteria.imagen_url_valida`), así que un insert directo por PostgREST con un host no listado también se rechaza (`42501`). Cargá los hosts antes de aplicarla.
+
 ## Licencia
 
 Uso propio — todos los derechos reservados. Ver [LICENSE](./LICENSE).
