@@ -17,6 +17,22 @@ Parte del sistema [Gustagua](https://github.com/Gustagua). La arquitectura, los 
 
 Toda tabla expuesta lleva **RLS**: es la única barrera real, porque los clientes hablan directo con la base. La clave `service_role` solo existe del lado servidor (Edge Functions, scripts locales); **nunca va al repo ni a un cliente**. Los scripts de `scripts/migration/` leen sus claves de un `.env` ignorado por git (ver `.env.example`): en el monorepo original ese archivo se había commiteado, y **esa clave debe considerarse comprometida y rotarse**.
 
+## Desarrollo (Docker)
+
+Todo corre en Docker; no hace falta nada en el host salvo Docker.
+
+```sh
+bash bin/check.sh                       # Postgres de Supabase desde cero + migraciones + pgTAP
+docker compose -p mi-agente -f compose.dev.yml run --rm cli bash scripts/db-migrate.sh
+docker compose -p mi-agente -f compose.dev.yml run --rm cli bash scripts/db-test.sh
+docker compose -p mi-agente -f compose.dev.yml run --rm cli bash scripts/db-lint.sh
+docker compose -p mi-agente -f compose.dev.yml down -v     # tirar la base
+```
+
+- La imagen `gustagua-backend-supabase-dev:latest` es una por repo: `-p` propio aísla contenedores y base; `docker compose build` solo cuando cambia `dockerfile.dev`.
+- La base usa `public.ecr.aws/supabase/postgres` 17.x, la misma que Supabase; las migraciones se aplican con `psql` en orden de nombre.
+- Tests pgTAP en `supabase/tests/`.
+
 ## Licencia
 
 Uso propio — todos los derechos reservados. Ver [LICENSE](./LICENSE).
