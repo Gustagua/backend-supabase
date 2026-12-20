@@ -1,0 +1,92 @@
+# Despliegue del backend: staging y producción
+
+Cómo llega un cambio de este repo a Supabase. Lo decidido está en `docs-organizacion` (privado): `ADR-004` (el backend se despliega con la **integración Git de Supabase**, sin workflow con la CLI ni token de Supabase en Forgejo) y `ADR-010` (ambientes y camino de un cambio). Este documento es el runbook; si cambia una decisión, cambia primero el ADR.
+
+> **Nunca un secreto acá, en un issue, en un PR ni en un log.** Este repo es público. De las claves y las URLs de conexión se dice dónde están, no su valor.
+
+## Ambientes
+
+| Ambiente | Proyecto de Supabase | Rama que lo despliega | Quién lo mueve |
+|---|---|---|---|
+| Local | Postgres en Docker (`compose.dev.yml`) | — | cada quien, con `bash bin/check.sh` |
+| Staging | proyecto de staging, plan gratuito (lo crea Cristian) | `staging` | por tag o por pedido de Cristian |
+| Producción | proyecto de producción | `production` | solo Cristian |
+
+## El camino de un cambio
+
+1. **PR a `develop`** en Forgejo, con revisión. El CI (`ci / check (pull_request)`) corre el check completo y, además, la guarda de [migraciones destructivas](#migraciones-destructivas).
+2. **Promoción a staging**: un commit de `develop` pasa a `staging` con `scripts/promover.sh` (abajo). Queda el tag `promover/staging@<aaaammdd-hhmm>`.
+3. **La rama `staging` llega a GitHub en el momento** (lo arma infra, ADR-004 punto 4) y la integración Git de Supabase aplica las migraciones al proyecto de staging.
+4. **Se verifica en staging** (abajo, «Qué verificar después de un deploy»).
+5. **Promoción a producción**: un commit que ya está en `staging` pasa a `production`, solo por Cristian. Queda el tag `promover/production@<aaaammdd-hhmm>`. Mismo camino: llega a GitHub y la integración despliega al proyecto de producción. Si Cristian no está, el deploy espera.
+
+Los tags `promover/*` son el **registro de versión desplegada** (qué commit está en cada ambiente y cuándo): `git tag -l 'promover/*' --sort=-creatordate`. Reemplazan al `backend@<fecha>` que proponía la auditoría: el nombre lo fijó ADR-010. Los agentes no crean estos tags ni promueven: lo hace Cristian (o infra a su pedido).
+
+### Promover
+
+```sh
+git fetch origin
+bash scripts/promover.sh staging --dry-run        # muestra qué se promueve y no toca nada
+bash scripts/promover.sh staging                  # develop -> staging, tag promover/staging@…
+bash scripts/promover.sh production               # staging -> production, tag promover/production@… (solo Cristian)
+bash scripts/promover.sh staging --commit <sha>   # un commit puntual de develop, no la punta
+```
+
+- Siempre es un **avance rápido**: si la rama destino no es ancestro del commit, para; nunca fuerza ni reescribe historia.
+- Solo se promueve lo que ya está en la rama de origen (`develop` para staging, `staging` para producción): no se salta un ambiente.
+- Un único `git push --atomic` lleva la rama y el tag a Forgejo; si falla, no queda tag local.
+- Antes de promover: el CI del commit tiene que estar en verde (`node ~/.claude/skills/orquestador-iterativo/scripts/forja.mjs --org gustagua checks backend-supabase <sha>`), y para producción el commit tiene que haber estado en staging y verificado.
+
+## La integración Git de Supabase
+
+La conecta Cristian desde el panel de Supabase; los agentes no tienen token ni acceso al panel (decisión «Token Supa»).
+
+1. Crear el **proyecto de staging** (plan gratuito).
+2. En cada proyecto, **Settings → Integrations → GitHub**: conectar el repo `Gustagua/backend-supabase` de GitHub, con el directorio `supabase` del repo y la rama del ambiente: `staging` para el proyecto de staging y `production` para el de producción.
+3. Cargar en cada proyecto la **configuración por entorno** antes de promover (valores en cada proyecto, nunca en el repo):
+   - hosts de imágenes permitidos (`imagenes_hosts_permitidos`; staging `dev-cdn.gustagua.com`, producción `cdn.gustagua.com` y `media.gustagua.com`): ver «Imágenes de reportes» en el [README](../README.md);
+   - el secreto de Vault `cron_secret` y los secretos de las Edge Functions (`docs/edge-functions.md`).
+
+Quedan por **infra**, con el OK de Cristian (ADR-004, «Pasos para infra»): el envío inmediato de `staging` y `production` a GitHub, y sacar la aprobación obligatoria de esas dos ramas en Forgejo; tags `promover/production@*` protegidos para que solo los cree Cristian (ADR-010). Hasta que Cristian conecte la integración, el backend **no se despliega solo**: nada de este repo depende de ese paso para mergear.
+
+## Qué verificar después de un deploy
+
+El criterio es que **el historial de migraciones del proyecto coincida con el del repo**. Con la URL de conexión del proyecto (Settings → Database → Connection string; se pasa por el entorno, no se escribe en ningún archivo):
+
+```sh
+DATABASE_URL='postgresql://…' bash scripts/verificar-migraciones-remotas.sh
+```
+
+Compara `supabase_migrations.schema_migrations` del proyecto con `supabase/migrations/`, solo lee, y sale con 0 si coinciden. Si dice que hay migraciones del repo sin aplicar, la integración no corrió o falló (mirar el panel de Supabase, pestaña de la integración); si dice que hay migraciones remotas que el repo no tiene, alguien aplicó algo a mano: no se resuelve editando el historial, se escribe una migración que lo reconcilie.
+
+### Edge Functions
+
+La integración Git de Supabase despliega **solo las Edge Functions declaradas en `supabase/config.toml`** (una sección `[functions.<nombre>]` por función). Las 10 de `supabase/functions/` están declaradas, con el `verify_jwt` con que se desplegaban hasta ahora (`false` en `sign-upload`, `issue-worker-token` y `exchange-worker-token`, que validan la auth ellas mismas; `true` en el resto, que es el valor por defecto). Una función nueva se declara en `config.toml` **en el mismo PR** que la crea: `scripts/test-pipeline-despliegue.sh` (parte de `bin/check.sh` y del CI) falla si una carpeta de `supabase/functions/` no está declarada.
+
+Al conectar la integración por primera vez, Cristian confirma además en el panel que **despliega las Edge Functions** del directorio `supabase`; si no lo hiciera, se siguen desplegando con `supabase functions deploy` a mano hasta resolverlo (lo anota Cristian en este documento). Después de cada promoción se verifica también la versión de las funciones: en el panel del proyecto (Edge Functions, fecha y versión de cada una) o con `supabase functions list --project-ref <ref>`; las 10 tienen que estar y con fecha posterior a la promoción.
+
+`supabase/config.toml` es también lo que lee la integración en cada deploy: si la CLI no lo acepta, el deploy falla antes de aplicar nada. Por eso `scripts/test-pipeline-despliegue.sh` corre `supabase db push --dry-run` contra una base inexistente y exige que el error sea de conexión y no de configuración.
+
+## Migraciones destructivas
+
+Las migraciones van solo hacia adelante y **preservan los datos**. Una migración **nueva** que borra o pisa datos o estructura no entra sin marca: la guarda `scripts/migraciones-destructivas.sh` (la corre el CI en los PR a `develop`) falla ante:
+
+- `DELETE FROM` y `TRUNCATE`;
+- `DROP TABLE`, `DROP COLUMN` y `DROP SCHEMA`;
+- `ALTER COLUMN … TYPE`.
+
+Se ignoran los comentarios, las migraciones que la base del PR ya tiene y los cuerpos de funciones (`CREATE FUNCTION … AS $$ … $$`, que no corren al migrar); un bloque `DO $$ … $$` sí cuenta. Si el borrado es intencional (por ejemplo, un catálogo duplicado), la migración lleva una línea con el motivo, y/o el PR el label `migracion-destructiva`:
+
+```sql
+-- migracion-destructiva: catálogo duplicado; se conserva una fila por código y se pasan las referencias antes
+```
+
+La marca no aprueba nada: avisa a quien revisa. La aprobación de una migración destructiva es de Cristian en la revisión del PR; antes de promoverla a producción conviene tener una copia reciente (`docs/backups.md`). Probarla en local: `bash scripts/migraciones-destructivas.sh --base origin/develop`.
+
+## Revertir
+
+No hay reversa automática: una migración mergeada no se edita. Un cambio malo se corrige con **otra migración hacia adelante**, que sigue el mismo camino (develop → staging → production). Si un cambio dañó datos, se restaura desde la copia de seguridad (`docs/backups.md`).
+
+## Pruebas de estos scripts
+
+`bash scripts/test-pipeline-despliegue.sh` (lo corre `bin/check.sh`): la guarda sobre migraciones de ejemplo y sobre un repo temporal, `promover.sh` contra un remoto temporal (sin tocar el de verdad) y `verificar-migraciones-remotas.sh` contra la base local del check.

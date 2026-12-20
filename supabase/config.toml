@@ -87,7 +87,7 @@ openai_api_key = "env(OPENAI_API_KEY)"
 
 # Email testing server. Emails sent with the local dev setup are not actually sent - rather, they
 # are monitored, and you can view the emails that would have been sent from the web interface.
-[inbucket]
+[local_smtp]
 enabled = true
 # Port to use for the email testing server web interface.
 port = 54324
@@ -335,6 +335,34 @@ verify_jwt = false
 # public.worker_tokens vía service role.
 [functions.exchange-worker-token]
 verify_jwt = false
+
+# Las demás funciones se declaran con verify_jwt = true, que es lo que ya tenían (es el valor por
+# defecto de la CLI): la integración Git de Supabase despliega SOLO las funciones declaradas acá
+# (docs/deploy.md). Una función nueva en supabase/functions/ se declara en este archivo en el mismo PR;
+# la guarda de scripts/test-pipeline-despliegue.sh lo exige.
+# - submit-reporte, create-worker, notifications-inbox: llegan con el JWT del usuario.
+# - notify, notify-ingreso, check-overdue-tasks, check-overdue-visits: solo las invoca el servidor,
+#   con la service role en Authorization (más x-cron-secret); ver docs/edge-functions.md.
+[functions.submit-reporte]
+verify_jwt = true
+
+[functions.create-worker]
+verify_jwt = true
+
+[functions.notifications-inbox]
+verify_jwt = true
+
+[functions.notify]
+verify_jwt = true
+
+[functions.notify-ingreso]
+verify_jwt = true
+
+[functions.check-overdue-tasks]
+verify_jwt = true
+
+[functions.check-overdue-visits]
+verify_jwt = true
 
 # Experimental features may be deprecated any time
 [experimental]
