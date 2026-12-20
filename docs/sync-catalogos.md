@@ -57,6 +57,10 @@ El teléfono baja los catálogos completos (como hoy, por tabla) **después** de
 
 Un teléfono que no se conecta más de 90 días recibe `cursor_antiguo` y baja todo: no hay otro costo.
 
+## Restaurar en un proyecto nuevo
+
+`xmin_w` y `purgado_hasta` son ids de transacción del cluster que los escribió: en otro proyecto el contador es otro. Por eso `sync_changes` y `sync_retencion` **no entran en la copia** (`docs/backups.md`) y `scripts/backup-restaurar.sh` vacía `sync_changes` y deja `purgado_hasta` en el contador del destino. Todo cursor anterior a la restauración (más alto o más bajo que el contador nuevo) recibe `bajar_todo` **una sola vez**; los que se entregan desde ahí siguen bien. `scripts/backup-prueba.sh` lo verifica con cursores de ambos lados.
+
 ## Pruebas
 
 `supabase/tests/97_sync_catalogos_cursor.sql` (triggers, visibilidad por piletero, paginación, orden por transacción, retención, permisos) y la matriz de permisos en `10_permisos.sql`.

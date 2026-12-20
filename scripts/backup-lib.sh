@@ -5,7 +5,9 @@
 # Qué se respalda: DATOS (el esquema sale de supabase/migrations). Esquemas de negocio + auth + storage.
 # Se excluyen las tablas de control de migraciones de la plataforma (en un proyecto nuevo ya existen con sus propias filas).
 BKP_ESQUEMAS_NEGOCIO="${BACKUP_ESQUEMAS:-worker clients pileteria stock trabajos notifications audit public}"
-BKP_EXCLUIDAS="auth.schema_migrations storage.migrations"
+# pileteria.sync_changes y pileteria.sync_retencion guardan ids de transacción (xmin_w, purgado_hasta) del cluster que los escribió: no
+# significan nada en otro (proyecto nuevo) y romperían los cursores de los teléfonos. No viajan; la restauración los deja en cero (ver backup-restaurar.sh).
+BKP_EXCLUIDAS="auth.schema_migrations storage.migrations pileteria.sync_changes pileteria.sync_retencion"
 # storage.objects guarda solo metadata (nombre, bucket, tamaño); los bytes de Storage no están en Postgres y no se copian.
 if [ "${BACKUP_INCLUIR_STORAGE_OBJECTS:-1}" != "1" ]; then BKP_EXCLUIDAS="$BKP_EXCLUIDAS storage.objects"; fi
 BKP_ESQUEMAS="$BKP_ESQUEMAS_NEGOCIO auth storage"
