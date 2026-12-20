@@ -83,3 +83,11 @@ Deno.test('esPedidoV3: las versiones 1 y 2 no se confunden con la 3', () => {
   assert.equal(esPedidoV3(req('http://x/sign-upload', { 'x-sign-upload-version': '3' }), {}), true);
   assert.equal(esPedidoV3(req(), { response_version: 3 }), true);
 });
+
+Deno.test('tipo: los nombres del prototipo de Object no cuentan como tipos permitidos', () => {
+  const base = { accion: 'subir', foto_id: FOTO, reporte_local_id: 'r1', bytes: 10 };
+  for (const mal of ['constructor', 'toString', '__proto__', 'hasownproperty']) {
+    assert.equal(codigo(() => parsearPedidoV3({ ...base, tipo: mal })), 'tipo_no_permitido', mal);
+    assert.equal(codigo(() => construirClave('u', 'r1', FOTO, mal)), 'tipo_no_permitido', mal);
+  }
+});

@@ -52,7 +52,7 @@ async function errorDe(fn: () => Promise<unknown>): Promise<ErrorLegacy> {
 }
 
 Deno.test('legacy: un tipo no permitido devuelve 400 y no firma ni gasta cupo', async () => {
-  for (const tipo of ['application/pdf', 'text/html', 'image/svg+xml', 'image/gif', 'image/jpeg; charset=x', '', 42]) {
+  for (const tipo of ['application/pdf', 'text/html', 'image/svg+xml', 'image/gif', 'image/jpeg; charset=x', '', 42, 'constructor', 'toString', '__proto__', 'hasOwnProperty']) {
     const { registro, firmados, deps } = entorno();
     const [req, body] = pedido({ files: ['a.jpg'], content_type: tipo });
     const e = await errorDe(() => ejecutarLegacy(req, body, deps));

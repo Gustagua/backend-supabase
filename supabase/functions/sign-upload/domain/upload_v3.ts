@@ -137,7 +137,7 @@ export function parsearPedidoV3(cuerpo: Record<string, unknown>): PedidoV3 {
     throw fueraDeRango('tipo', 'Falta el tipo de archivo.');
   }
   const tipo = tipoCrudo.trim().toLowerCase();
-  if (!(tipo in TIPOS_PERMITIDOS)) {
+  if (!Object.hasOwn(TIPOS_PERMITIDOS, tipo)) {
     throw new ErrorV3(
       'tipo_no_permitido',
       'Solo se pueden subir imágenes JPEG, PNG, WebP, HEIC o HEIF.',
@@ -155,7 +155,7 @@ export function construirClave(
   fotoId: string,
   tipo: string
 ): string {
-  const ext = TIPOS_PERMITIDOS[tipo];
+  const ext = Object.hasOwn(TIPOS_PERMITIDOS, tipo) ? TIPOS_PERMITIDOS[tipo] : undefined;
   if (!ext) {
     throw new ErrorV3('tipo_no_permitido', 'Tipo de archivo no permitido.', { detalle: tipo });
   }

@@ -18,7 +18,7 @@ export class ErrorLegacy extends Error {
 /** Valida el `content_type` del pedido: solo imágenes JPEG, PNG, WebP, HEIC o HEIF. Devuelve el valor normalizado. */
 export function validarContentType(crudo: unknown): string {
   const tipo = typeof crudo === 'string' ? crudo.trim().toLowerCase() : '';
-  if (!(tipo in TIPOS_PERMITIDOS)) {
+  if (!Object.hasOwn(TIPOS_PERMITIDOS, tipo)) {
     throw new ErrorLegacy(
       400,
       'CONTENT_TYPE_NOT_ALLOWED',
