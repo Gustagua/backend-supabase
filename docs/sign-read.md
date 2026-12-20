@@ -46,7 +46,7 @@ Errores: `{codigo, mensaje, reintentable}`. La app clasifica por `codigo`.
 ## Base de datos (migración `20261220170000`)
 
 - El bucket `reportes` del Storage deja de ser público y se borra la política de lectura sin sesión.
-- «Users can view report images» ya no deja a cualquier usuario con sesión leer todo el bucket: ve lo que subió él o lo que está en una foto de un reporte que la RLS le deja ver. Así no hay forma de saltarse el link firmado por la API de Storage. La subida y el borrado de lo propio no cambian.
+- «Users can view report images» ya no deja a cualquier usuario con sesión leer todo el bucket: ve lo que subió él o un objeto cuyo nombre es la `clave` de una foto de un reporte que la RLS le deja ver. Nunca se compara con la `url` (la escribe el piletero y le serviría para «adoptar» el objeto de otro). Las fotos viejas (solo `url`) se leen únicamente por `sign-read`. Así no hay forma de saltarse el link firmado por la API de Storage. La subida y el borrado de lo propio no cambian.
 - Test pgTAP: `supabase/tests/9d_fotos_privadas.sql`.
 
 ## Variables de entorno

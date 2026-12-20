@@ -37,9 +37,13 @@ INSERT INTO pileteria.reporte_imagenes (reporte_id, url) VALUES
 INSERT INTO pileteria.reporte_imagenes (reporte_id, url, clave) VALUES
   (8102, 'https://cdn.test/reportes/c3/loc/f.jpg', 'reportes/c3/loc/f.jpg');
 
+-- Ataque: A (piletero de la cuenta A) escribe en su reporte la URL de la foto de C, por sufijo, para «adoptarla».
+INSERT INTO pileteria.reporte_imagenes (reporte_id, url) VALUES
+  (8101, 'http://sb.test/storage/v1/object/public/reportes/reportes/c3/loc/f.jpg');
+
 -- Objetos del bucket (los crea el Storage; acá, como postgres).
 INSERT INTO storage.objects (bucket_id, name, owner) VALUES
-  ('reportes', 'viejo/a.jpg', NULL),                                        -- foto del reporte 8101 (cuenta A)
+  ('reportes', 'viejo/a.jpg', NULL),                                        -- foto vieja del reporte 8101 (solo url: la lee sign-read)
   ('reportes', 'reportes/c3/loc/f.jpg', NULL),                              -- foto del reporte 8102 (cuenta B), por clave
   ('reportes', 'propio/b2.jpg', '00000000-0000-0000-0000-0000000000b2'),   -- lo subió B y todavía no está en un reporte
   ('reportes', 'suelto/huerfano.jpg', NULL),                                -- sin dueño ni reporte
@@ -62,8 +66,8 @@ SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b2', true);
 SELECT is(
   (SELECT array_agg(name ORDER BY name) FROM storage.objects WHERE bucket_id = 'reportes'),
-  ARRAY['propio/b2.jpg', 'viejo/a.jpg']::text[],
-  'el piletero ve lo que subió y la foto de su reporte; no la de otra cuenta ni los objetos sueltos');
+  ARRAY['propio/b2.jpg']::text[],
+  'el piletero ve lo que subió; no la de otra cuenta, ni aunque escriba su URL en su reporte, ni los objetos sueltos');
 RESET ROLE;
 
 -- Piletero C (cuenta B)
@@ -79,9 +83,9 @@ RESET ROLE;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000d4', true);
 SELECT is(
-  (SELECT array_agg(name ORDER BY name) FROM storage.objects WHERE bucket_id = 'reportes'),
-  ARRAY['viejo/a.jpg']::text[],
-  'el supervisor ve las fotos de los reportes de sus cuentas y nada de las demás');
+  (SELECT coalesce(array_agg(name ORDER BY name), ARRAY[]::text[]) FROM storage.objects WHERE bucket_id = 'reportes'),
+  ARRAY[]::text[],
+  'el supervisor no lee fotos viejas por la API de Storage (van por sign-read) ni las de otras cuentas');
 RESET ROLE;
 
 -- Admin: todas las fotos de reportes; los objetos que no son de ningún reporte no
@@ -89,8 +93,8 @@ SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
 SELECT is(
   (SELECT array_agg(name ORDER BY name) FROM storage.objects WHERE bucket_id = 'reportes'),
-  ARRAY['reportes/c3/loc/f.jpg', 'viejo/a.jpg']::text[],
-  'el admin ve las fotos de todos los reportes; un objeto suelto solo lo ve la service role');
+  ARRAY['reportes/c3/loc/f.jpg']::text[],
+  'el admin ve las fotos con clave de todos los reportes; fotos viejas y objetos sueltos solo los lee el servidor');
 RESET ROLE;
 
 -- La subida y el borrado de lo propio siguen como estaban
