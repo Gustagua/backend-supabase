@@ -158,6 +158,41 @@ else
   echo "# sin psql o sin base en \$PG*: se omite la prueba de verificar-migraciones-remotas.sh"
 fi
 
+# ---------------------------------------------------------------- el check FALLA si un test falla (SYNC-15)
+# El CI solo sirve si un test roto lo pone en rojo: se prueba con tests rotos de mentira, fuera de supabase/tests y supabase/functions.
+# pgTAP: pg_prove tiene que salir distinto de 0 con un test fallido, con un plan que no coincide y con un error de SQL; y 0 con uno bueno.
+if command -v pg_prove >/dev/null 2>&1 && psql -Atqc 'select 1' >/dev/null 2>&1; then
+  G="$T/falla"; mkdir -p "$G"
+  printf 'SELECT plan(1);\nSELECT ok(true, $$bien$$);\nSELECT * FROM finish();\n' > "$G/bueno.sql"
+  printf 'SELECT plan(1);\nSELECT ok(false, $$mal$$);\nSELECT * FROM finish();\n' > "$G/fallido.sql"
+  printf 'SELECT plan(2);\nSELECT ok(true, $$uno$$);\nSELECT * FROM finish();\n' > "$G/plan.sql"
+  printf 'SELECT plan(1);\nSELECT esto_no_existe();\nSELECT * FROM finish();\n' > "$G/error.sql"
+  espera 0 "pg_prove sale 0 con un test bueno" pg_prove "$G/bueno.sql"
+  espera 1 "pg_prove sale distinto de 0 con un test fallido" pg_prove "$G/fallido.sql"
+  espera 1 "pg_prove sale distinto de 0 si el plan no coincide" pg_prove "$G/plan.sql"
+  espera 1 "pg_prove sale distinto de 0 con un error de SQL" pg_prove "$G/error.sql"
+else
+  echo "# sin pg_prove o sin base en \$PG*: se omite la prueba de que pgTAP rompe el check"
+fi
+# scripts/db-test.sh y bin/check.sh no pueden tragarse ese código de salida.
+if grep -q 'set -euo pipefail' scripts/db-test.sh && grep -q 'set -euo pipefail' bin/check.sh \
+   && ! grep -E 'pg_prove|deno test|db-test\.sh' scripts/db-test.sh bin/check.sh | grep -qE '\|\| *(true|:)|\| *tee|^[^#]*; *true'; then
+  ok "db-test.sh y check.sh cortan en el primer error (set -e, sin «|| true» en los tests)"
+else
+  mal "db-test.sh o check.sh se tragan el código de salida de los tests"
+fi
+# Deno: `deno test` tiene que salir distinto de 0 con un test fallido (en el CI el job trae deno; el contenedor `cli` no).
+if command -v deno >/dev/null 2>&1; then
+  D="$T/falla-deno"; mkdir -p "$D"
+  printf "Deno.test('bien', () => {});\n" > "$D/bueno_test.ts"
+  printf "Deno.test('mal', () => { throw new Error('roto de mentira'); });\n" > "$D/fallido_test.ts"
+  espera 0 "deno test sale 0 con un test bueno" deno test --allow-env "$D/bueno_test.ts"
+  espera 1 "deno test sale distinto de 0 con un test fallido" deno test --allow-env "$D/fallido_test.ts"
+  espera 1 "deno test sale distinto de 0 si no encuentra tests" deno test --allow-env "$D/no-hay/"
+else
+  echo "# sin deno en este contenedor: se omite la prueba de que Deno rompe el check (corre en el CI)"
+fi
+
 echo "1..$n"
 if [ "$fallos" -gt 0 ]; then echo "FALLARON $fallos de $n pruebas del pipeline de despliegue" >&2; exit 1; fi
 echo "pipeline de despliegue: $n pruebas ok"
