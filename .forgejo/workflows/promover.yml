@@ -1,0 +1,115 @@
+# Promoción por tag (Forgejo Actions) — Gustagua, igual en todos los repos de código.
+#
+# Decisión de Cristian del 18/12/2026, «Promoción»: «Todos los repos de código» (ADR-004 punto 4, ADR-010;
+# docs-organizacion#2, comentario 3257). En Forgejo se revisa cada merge a develop; staging y production se
+# integran por tag, sin aprobación:
+#
+#   promover/staging@<aaaammdd-hhmm>     sobre un commit que ya está en develop  → staging avanza a ese commit
+#   promover/production@<aaaammdd-hhmm>  sobre un commit que ya está en staging  → production avanza a ese commit
+#
+# Ejemplo:  git tag promover/staging@20261220-1530 origin/develop && git push origin promover/staging@20261220-1530
+#
+# Quién puede crear cada tag lo controla la protección de tags del repo (Forgejo → Configuración → Tags):
+#   promover/production@*  solo cristian;   promover/staging@*  cristian y agente-sprint.
+# Además este workflow vuelve a verificar que el tag de production lo pusheó cristian.
+#
+# Solo fast-forward: si la rama destino tiene commits que no están en el commit del tag, falla y no toca nada.
+# El push a la rama protegida lo hace el usuario gustagua-promotor (único en la lista de push de staging y
+# production), con el secreto de la org PROMOVER_TOKEN. Lo mantiene infra (~/infraestructura/servicios/forgejo-gustagua).
+#
+# Envío a GitHub «en el momento»: si existe el secreto GITHUB_ESPEJO, pushea la rama y el tag a github.com/Gustagua/<repo>.
+# Sin el secreto lo saltea con un aviso. Se activa cuando Cristian elija cómo se autentica el espejo (tarjeta 159 de infra):
+#   GITHUB_ESPEJO = clave privada SSH (deploy key con escritura, opción 1)  o  un token HTTPS (opción 2).
+#
+# El workflow que corre es el que está en el commit del tag: este archivo tiene que estar en ese commit.
+name: promover
+
+on:
+  push:
+    tags:
+      - 'promover/**'
+
+concurrency:
+  group: promover-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  promover:
+    runs-on: docker
+    timeout-minutes: 10
+    steps:
+      - name: Promover
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          ACTOR: ${{ github.actor }}
+          REPO: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+          TOKEN: ${{ secrets.PROMOVER_TOKEN }}
+          GITHUB_ESPEJO: ${{ secrets.GITHUB_ESPEJO }}
+          PRODUCCION_USUARIOS: cristian
+        run: |
+          set -euo pipefail
+          falla() { echo "::error::$*"; echo "✗ $*" >&2; exit 1; }
+
+          # 1. Nombre del tag
+          if [[ "$TAG" =~ ^promover/(staging|production)@([0-9]{8}-[0-9]{4})$ ]]; then
+            DESTINO="${BASH_REMATCH[1]}"
+          else
+            falla "tag «$TAG» inválido: tiene que ser promover/staging@aaaammdd-hhmm o promover/production@aaaammdd-hhmm"
+          fi
+          case "$DESTINO" in
+            staging)    ORIGEN=develop ;;
+            production) ORIGEN=staging
+                        case " $PRODUCCION_USUARIOS " in *" $ACTOR "*) ;; *) falla "promover a production lo hace solo: $PRODUCCION_USUARIOS (lo pusheó $ACTOR)";; esac ;;
+          esac
+          [ -n "$TOKEN" ] || falla "falta el secreto PROMOVER_TOKEN (de la org): avisale a infra"
+
+          # 2. Clonar (dentro de la red del runner el Forgejo se llama «forgejo»)
+          case "$SERVER_URL" in http://localhost:*|http://127.0.0.1:*) SERVER_URL="http://forgejo:3000" ;; esac
+          git config --global --add safe.directory '*'
+          git config --global user.name gustagua-promotor
+          git config --global user.email gustagua-promotor@noreply.localhost
+          AUTH="Authorization: Basic $(printf 'gustagua-promotor:%s' "$TOKEN" | base64 -w0)"
+          git init -q repo && cd repo
+          git remote add origin "$SERVER_URL/$REPO.git"
+          git -c "http.extraheader=$AUTH" fetch -q origin \
+            "+refs/heads/$ORIGEN:refs/remotes/origin/$ORIGEN" \
+            "+refs/heads/$DESTINO:refs/remotes/origin/$DESTINO" \
+            "+refs/tags/$TAG:refs/tags/$TAG"
+          SHA=$(git rev-parse "refs/tags/$TAG^{commit}")
+          ANTES=$(git rev-parse "refs/remotes/origin/$DESTINO")
+          echo "· $TAG → $SHA ($(git log -1 --format=%s "$SHA")); $DESTINO hoy en $ANTES; pusheó $ACTOR"
+
+          # 3. El commit del tag tiene que estar en la rama de origen
+          git merge-base --is-ancestor "$SHA" "refs/remotes/origin/$ORIGEN" \
+            || falla "el commit $SHA del tag no está en $ORIGEN: a $DESTINO solo se promueve algo que ya está en $ORIGEN"
+
+          # 4. Fast-forward de la rama destino
+          if [ "$ANTES" = "$SHA" ]; then
+            echo "· $DESTINO ya está en $SHA: nada que mover en Forgejo"
+          elif git merge-base --is-ancestor "$ANTES" "$SHA"; then
+            git -c "http.extraheader=$AUTH" push origin "$SHA:refs/heads/$DESTINO"
+            echo "✓ $DESTINO: $ANTES → $SHA (fast-forward) en Forgejo"
+          else
+            falla "no es fast-forward: $DESTINO ($ANTES) tiene commits que no están en $SHA. No se tocó nada; hay que integrar $DESTINO en $ORIGEN (PR) y volver a taggear"
+          fi
+
+          # 5. Envío a GitHub en el momento (solo si está el secreto; ver tarjeta 159 de infra)
+          if [ -z "$GITHUB_ESPEJO" ]; then
+            echo "::warning::sin secreto GITHUB_ESPEJO: $DESTINO NO se envió a GitHub (llega con el espejo semanal). Se activa cuando Cristian elija la opción del espejo (t159)."
+            exit 0
+          fi
+          NOMBRE="${REPO#*/}"
+          if printf '%s' "$GITHUB_ESPEJO" | head -c 40 | grep -q -- '-----BEGIN'; then
+            mkdir -p ~/.ssh && chmod 700 ~/.ssh
+            printf '%s\n' "$GITHUB_ESPEJO" > ~/.ssh/espejo && chmod 600 ~/.ssh/espejo
+            ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+            export GIT_SSH_COMMAND="ssh -i ~/.ssh/espejo -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+            GH_URL="git@github.com:Gustagua/$NOMBRE.git"
+          else
+            GH_URL="https://x-access-token:${GITHUB_ESPEJO}@github.com/Gustagua/$NOMBRE.git"
+          fi
+          git push "$GH_URL" "$SHA:refs/heads/$DESTINO" "refs/tags/$TAG:refs/tags/$TAG" \
+            || falla "Forgejo quedó promovido pero GitHub rechazó el push de $DESTINO (¿rulesets o credencial?)"
+          echo "✓ $DESTINO y $TAG enviados a GitHub (Gustagua/$NOMBRE)"
