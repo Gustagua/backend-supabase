@@ -15,6 +15,14 @@ Seleccion de version (v1 y v2):
 - Query string: `?v=2`
 - Body: `response_version: 2`
 
+## Defensas de v1 y v2 (R2-03 / #21)
+
+- **Tipo de archivo**: `content_type` solo puede ser `image/jpeg`, `image/png`, `image/webp`, `image/heic` o `image/heif` (sin distinguir mayusculas; si falta, `image/jpeg`). Cualquier otro responde `400` con `code: CONTENT_TYPE_NOT_ALLOWED` y no firma nada.
+- **Limite por usuario y hora**: cuenta los **archivos de cada pedido de firma aceptado** (tabla `pileteria.firmas_solicitadas`, funcion `pileteria.firmas_solicitar`), no las filas de `reporte_imagenes`: se aplica aunque el reporte nunca se envie. Al pasarlo responde `429` con `code: UPLOAD_RATE_LIMIT`, encabezado `Retry-After` y `retry_after` en el cuerpo. Un pedido con mas archivos que el limite por si solo es `400 TOO_MANY_FILES`.
+- **Falla cerrado**: si el registro del limite no responde o falta la configuracion de Supabase, el pedido se rechaza con `503 UPLOAD_RATE_LIMIT_UNAVAILABLE` (y se reporta a Sentry); antes, un error en la consulta dejaba pasar todo.
+- `report_id` solo conserva letras, numeros, `-` y `_` (lo demas pasa a `_`): entra en la clave del objeto y no puede armar una ruta ajena.
+- **Sin tope de tamano por foto** (decision de Cristian, 18/12/2026, «Tope foto»).
+
 ## Politica de providers
 
 1. Primario: R2
