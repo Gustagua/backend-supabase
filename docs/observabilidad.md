@@ -5,7 +5,7 @@ Dos cosas, según quién falla:
 | Qué falla | Dónde queda | Cómo se ve |
 |---|---|---|
 | Una **Edge Function** (excepción o corrida con errores parciales) | **Sentry**, el mismo centro de errores que las apps (decisión de Cristian, 18/12/2026: «Sentry para web y mobile, así tenemos un solo centro de info») | Panel de Sentry, filtrando por `environment` y por el tag `function` |
-| Un **cron** (el invocador no llamó, la función no respondió o devolvió error) | Tabla `ops.cron_runs` (una fila por corrida) | SQL editor de Supabase |
+| Un **cron** (el invocador no llamó, la función no respondió o devolvió error) | Tabla `ops.cron_runs` (una fila por corrida) **y** un evento en Sentry por cada corrida en `error` | Panel de Sentry (tag `cron`) y SQL editor de Supabase |
 
 ## Edge Functions → Sentry
 
@@ -60,4 +60,25 @@ from ops.cron_runs order by job, started_at desc;
 - El schema `ops` **no está expuesto por la API** (no figura en `[api].schemas` de `supabase/config.toml`). La tabla tiene RLS con una sola política: SELECT para admin. Nadie escribe desde la API.
 - El trigger `notify_ingreso_supervisors()` (no es un cron) no se registra acá: sigue con `RAISE WARNING`.
 - La tabla crece unas ~10 filas por día; no hay purga automática.
-- Una corrida `error` **no avisa sola**: hoy se mira con la consulta de arriba. Un aviso (por ejemplo un check que alerte si la última corrida está en `error`) queda como pendiente del PR.
+
+### Aviso a Sentry de un cron en error
+
+`ops.reconciliar_cron_runs()` (pg_cron, cada 10 minutos) termina llamando a `ops.avisar_cron_errores()`, que manda con `pg_net` un evento a Sentry por **cada corrida en `error` que todavía no se avisó** (columna `ops.cron_runs.aviso_sentry_at`, que se marca al encolar el envío: una sola vez por corrida). Cubre las corridas que la reconciliación pasa a error y las que el invocador registró ya en error. Solo se avisan las de las últimas 24 horas (al cargar el DSN no llega un aluvión de errores viejos).
+
+El evento lleva: mensaje `Corrida de cron en error: <cron>`, tag `cron`, `environment`, el estado HTTP y el texto de error recortado a 300 caracteres con los correos tapados (`[email]`). Se agrupa por cron (`fingerprint`). Sin ID de usuario ni datos personales. Usa la API de ingesta `/api/<proyecto>/store/` (cuerpo JSON, lo único que manda `pg_net`).
+
+Configuración (en la base de cada proyecto, **nunca en una migración ni en el repo**: este repo es público):
+
+| Dato | Dónde | Detalle |
+|---|---|---|
+| DSN del proyecto de Sentry del backend | Vault, secreto `sentry_dsn` (o GUC `app.settings.sentry_dsn`) | Sin DSN o con uno inválido **no se manda nada** y el cron y su registro siguen igual. |
+| Entorno | Vault, secreto `sentry_environment` (o GUC `app.settings.sentry_environment`) | `develop`, `staging` o `production`. Si falta, `unknown`. |
+
+Cargar el DSN (una vez por proyecto, en el SQL editor; no lo pegues en un issue ni en un commit):
+
+```sql
+select vault.create_secret('<dsn>', 'sentry_dsn');
+select vault.create_secret('develop', 'sentry_environment');
+```
+
+Si el envío falla (pg_net caído), la corrida queda sin avisar y se reintenta en la próxima reconciliación.

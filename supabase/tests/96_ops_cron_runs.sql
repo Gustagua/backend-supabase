@@ -33,7 +33,7 @@ SELECT is((SELECT count(*)::int FROM pg_proc p, aclexplode(coalesce(p.proacl, ac
   0, 'PUBLIC no ejecuta las funciones de ops');
 SELECT is((SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
            WHERE n.nspname = 'ops' AND p.prosecdef AND p.proconfig = ARRAY['search_path=""']),
-  2, 'las dos funciones de ops son SECURITY DEFINER con search_path vacío');
+  3, 'las tres funciones de ops son SECURITY DEFINER con search_path vacío');
 SELECT is((SELECT count(*)::int FROM cron.job WHERE jobname = 'ops-reconciliar-cron-runs'), 1,
   'pg_cron reconcilia las corridas');
 
