@@ -23,3 +23,18 @@ export function createUploadSigners() {
     supabase: createSupabaseStorageSignerFromEnv(),
   };
 }
+
+export interface SignUploadV3Config {
+  /** Firmas nuevas por usuario y por hora (ráfagas reales: un día entero sin señal puede dejar más de 100 fotos). */
+  readonly maxFirmasPorHora: number;
+  readonly publicBase: string | null;
+}
+
+export function loadV3Config(): SignUploadV3Config {
+  const max = Number(Deno.env.get('SIGN_UPLOAD_V3_MAX_FIRMAS_POR_HORA') || '300');
+  const base = (Deno.env.get('R2_PUBLIC_BASE') || '').trim().replace(/\/+$/, '');
+  return {
+    maxFirmasPorHora: Number.isFinite(max) && max > 0 ? Math.floor(max) : 300,
+    publicBase: base === '' ? null : base,
+  };
+}
