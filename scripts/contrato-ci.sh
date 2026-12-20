@@ -15,8 +15,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 BACKEND="$PWD"
-MOBILE="${CONTRATO_MOBILE_DIR:?CONTRATO_MOBILE_DIR: carpeta del repo front-pileteria-pileteros-mobile}"
-[ -f "$MOBILE/test/contrato/fixtures.sql" ] || { echo "No encuentro test/contrato/ en $MOBILE" >&2; exit 1; }
+# Sin CONTRATO_MOBILE_DIR (el job no pudo leer el mobile) solo hace la prueba de humo: migraciones del PR + PostgREST arriba.
+MOBILE="${CONTRATO_MOBILE_DIR:-}"
+HUMO=0
+if [ -z "$MOBILE" ]; then
+  HUMO=1
+elif [ ! -f "$MOBILE/test/contrato/fixtures.sql" ]; then
+  echo "No encuentro test/contrato/ en $MOBILE" >&2; exit 1
+fi
 
 POSTGREST_VERSION="v12.2.12"
 POSTGREST_SHA256="5de4092f1719da3353c40bf96c8dec6913f2254a7cd0b61cc05f233153b557d5"
@@ -32,9 +38,13 @@ AUTH_PW="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 
 echo "contrato: migraciones del PR ($(git -C "$BACKEND" rev-parse --short HEAD 2>/dev/null || echo 'sin git'))"
 bash scripts/db-migrate.sh
-psql -v ON_ERROR_STOP=1 -q -f "$MOBILE/test/contrato/fixtures.sql"
-# `postgres` no puede fijar parámetros app.*: va como supabase_admin (igual que en el carril local).
-PGUSER=supabase_admin psql -v ON_ERROR_STOP=1 -q -v "pw=$AUTH_PW" -f "$MOBILE/test/contrato/config-servidor.sql"
+if [ "$HUMO" = 1 ]; then
+  PGUSER=supabase_admin psql -v ON_ERROR_STOP=1 -q -c "ALTER ROLE authenticator WITH PASSWORD '$AUTH_PW'"
+else
+  psql -v ON_ERROR_STOP=1 -q -f "$MOBILE/test/contrato/fixtures.sql"
+  # `postgres` no puede fijar parámetros app.*: va como supabase_admin (igual que en el carril local).
+  PGUSER=supabase_admin psql -v ON_ERROR_STOP=1 -q -v "pw=$AUTH_PW" -f "$MOBILE/test/contrato/config-servidor.sql"
+fi
 
 # PostgREST: el mismo que usa el carril local (postgrest/postgrest:v12.2.12), como binario estático del release oficial.
 if [ -n "${POSTGREST_BIN:-}" ]; then
@@ -68,6 +78,12 @@ if [ "$listo" != 1 ]; then
   exit 1
 fi
 echo "contrato: PostgREST ${POSTGREST_VERSION} arriba en 127.0.0.1:$PUERTO"
+
+if [ "$HUMO" = 1 ]; then
+  # Que PostgREST arranque (cargó el schema `pileteria` de las migraciones del PR) y responda es toda la prueba.
+  echo "::warning::Prueba de humo solamente (migraciones del PR + PostgREST). El test de contrato del mobile NO corrió."
+  exit 0
+fi
 
 cd "$MOBILE"
 export CONTRATO_REST_URL="http://127.0.0.1:$PUERTO" CONTRATO_JWT_SECRET="$JWT_SECRET"

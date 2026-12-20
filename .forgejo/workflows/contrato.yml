@@ -12,8 +12,9 @@
 # Cuándo corre: el filtro `paths` deja pasar solo los PR que tocan migraciones, las funciones del reporte o este mismo workflow; y el
 # primer paso mira el diff: si no menciona `submit_reporte` ni las tablas que escribe, el resto de los pasos se omite (el job queda verde).
 #
-# Acceso al mobile (repo privado en la forja): se usa el token del propio job. Si la forja no lo deja leer otro repo, el job
-# falla con ese aviso (no bloquea el merge: no es requerido); darle acceso es de Cristian (docs/tests-servidor.md).
+# Acceso al mobile (repo privado en la forja): se usa el token del propio job. Si la forja no lo deja leer otro repo, el job NO corre
+# el contrato: avisa (::warning::), prueba solo que las migraciones del PR aplican y que PostgREST arranca sobre ellas, y termina
+# verde. Darle acceso es de Cristian (docs/tests-servidor.md).
 name: contrato
 
 on:
@@ -113,6 +114,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends postgresql-client-17
 
       - name: Checkout de develop del mobile
+        id: mobile
         if: steps.relevancia.outputs.relevante == 'si'
         env:
           TOKEN: ${{ github.token }}
@@ -127,19 +129,20 @@ jobs:
           cd mobile
           git init -q .
           git remote add origin "$SERVER_URL/Gustagua/front-pileteria-pileteros-mobile.git"
-          if ! git -c "http.extraheader=$AUTH" fetch --no-tags --depth=1 origin develop; then
-            echo "No pude leer front-pileteria-pileteros-mobile con el token del job: la forja no deja leer otro repo de la org." >&2
-            echo "Hace falta darle acceso (docs/tests-servidor.md, «Carril de contrato en el CI»)." >&2
-            exit 1
+          if git -c "http.extraheader=$AUTH" fetch --no-tags --depth=1 origin develop; then
+            git checkout -q FETCH_HEAD
+            git log -1 --oneline
+            echo "disponible=si" >> "$GITHUB_OUTPUT"
+          else
+            # Sin acceso al repo privado del mobile no hay test de contrato que correr: el job NO falla (no es requerido y un rojo
+            # permanente frenaría PR que no tienen nada que ver), pero lo dice fuerte y sigue con una prueba de humo del armado
+            # (migraciones del PR + PostgREST). Darle acceso es de Cristian: docs/tests-servidor.md, «Carril de contrato en el CI».
+            echo "::warning::CARRIL DE CONTRATO SIN CORRER: el token del job no puede leer front-pileteria-pileteros-mobile (repo privado). Hace falta darle acceso (docs/tests-servidor.md)."
+            echo "disponible=no" >> "$GITHUB_OUTPUT"
           fi
-          git checkout -q FETCH_HEAD
-          git log -1 --oneline
-          # DIAGNOSTICO TEMPORAL: si llegó acá, el token lee el mobile; se distingue por la duración del job.
-          sleep 120
-          exit 1
 
-      - name: Contrato (test/contrato del mobile contra las migraciones del PR)
+      - name: Contrato (test/contrato del mobile contra las migraciones del PR; sin el mobile, solo la prueba de humo)
         if: steps.relevancia.outputs.relevante == 'si'
         env:
-          CONTRATO_MOBILE_DIR: ${{ github.workspace }}/mobile
+          CONTRATO_MOBILE_DIR: ${{ steps.mobile.outputs.disponible == 'si' && format('{0}/mobile', github.workspace) || '' }}
         run: bash backend/scripts/contrato-ci.sh
