@@ -1,8 +1,8 @@
--- pgTAP: ciclo de archivo de las fotos y marca «retener» (issue #66, parte B-23a de #23 / R2-04).
+-- pgTAP: ciclo de archivo de las fotos (issue #66, parte B-23a de #23 / R2-04).
 -- Prueba: columnas y valores por defecto, restricciones, y que solo el servidor o un admin escriban las columnas nuevas
--- (un piletero o un supervisor, no), sin romper lo que ya hacían.
+-- (un piletero, no), sin romper lo que ya hacían.
 BEGIN;
-SELECT plan(34);
+SELECT plan(23);
 
 -- A: admin · B: piletero de la cuenta A · C: piletero de la cuenta B · D: supervisor de la cuenta A.
 INSERT INTO auth.users (id) VALUES
@@ -40,12 +40,9 @@ SELECT col_default_is('pileteria', 'reporte_imagenes', 'estado_archivo', 'activa
 SELECT col_type_is('pileteria', 'reporte_imagenes', 'archivada_en', 'timestamp with time zone', 'archivada_en es timestamptz');
 SELECT col_is_null('pileteria', 'reporte_imagenes', 'bytes_original', 'bytes_original admite NULL (hasta el backfill)');
 SELECT col_is_null('pileteria', 'reporte_imagenes', 'bytes_actual', 'bytes_actual admite NULL (hasta el backfill)');
-SELECT col_not_null('pileteria', 'reportes', 'retener', 'retener no admite NULL');
-SELECT col_default_is('pileteria', 'reportes', 'retener', 'false', 'retener arranca en false');
 SELECT hasnt_column('pileteria', 'reporte_imagenes', 'destacada', 'no hay columna destacada (Q4 no eligió «marcada por el piletero»)');
 SELECT is((SELECT row(estado_archivo, archivada_en, bytes_original, bytes_actual)::text FROM pileteria.reporte_imagenes WHERE id = 7201),
   '(activa,,,)', 'una foto insertada como antes queda activa y sin métricas');
-SELECT is((SELECT retener FROM pileteria.reportes WHERE id = 8201), false, 'un reporte existente queda sin retener');
 
 -- 2. Restricciones (como el dueño de las tablas, para ver solo el CHECK) --------------------------------------------
 SELECT throws_ok($$UPDATE pileteria.reporte_imagenes SET estado_archivo = 'borrada' WHERE id = 7201$$,
@@ -70,54 +67,32 @@ SELECT throws_ok($$INSERT INTO pileteria.reporte_imagenes (reporte_id, url, esta
   '42501', 'El ciclo de archivo de la foto lo fija el servidor', 'el piletero no se inserta una foto archivada');
 SELECT throws_ok($$INSERT INTO pileteria.reporte_imagenes (reporte_id, url, bytes_original) VALUES (8201, 'http://sb.test/storage/v1/object/public/reportes/d.jpg', 10)$$,
   '42501', 'El ciclo de archivo de la foto lo fija el servidor', 'ni con los bytes cargados');
-SELECT throws_ok($$INSERT INTO pileteria.reportes (piscina_id, piletero_id, retener) VALUES (9201, '00000000-0000-0000-0000-0000000000b2', true)$$,
-  '42501', 'La marca retener del reporte la cambia solo un administrador', 'el piletero no crea un reporte ya marcado retener');
-SELECT lives_ok($$INSERT INTO pileteria.reportes (id, piscina_id, piletero_id) OVERRIDING SYSTEM VALUE VALUES (8203, 9201, '00000000-0000-0000-0000-0000000000b2')$$,
-  'y crea reportes como antes, sin retener');
-SELECT is((SELECT count(*)::int FROM pileteria.reportes WHERE id = 8203 AND NOT retener), 1, 'el reporte nuevo queda sin retener');
 RESET ROLE;
 
--- 4. Piletero C (otra cuenta): no ve las filas de A, ni sus columnas nuevas
+-- 4. Piletero C (otra cuenta): no ve las filas de A
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c3', true);
-SELECT is((SELECT count(*)::int FROM pileteria.reportes WHERE id = 8201), 0, 'el piletero de otra cuenta no ve el reporte de A ni su marca retener');
+SELECT is((SELECT count(*)::int FROM pileteria.reportes WHERE id = 8201), 0, 'el piletero de otra cuenta no ve el reporte de A');
 SELECT is((SELECT count(*)::int FROM pileteria.reporte_imagenes WHERE reporte_id = 8201), 0, 'ni las fotos de A con su ciclo de archivo');
 RESET ROLE;
 
--- 5. Supervisor D (cuenta A): sigue actualizando reportes, pero no la marca retener ----------------------------------
-SET LOCAL ROLE authenticated;
-SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000d4', true);
-SELECT lives_ok($$UPDATE pileteria.reportes SET observaciones = 'revisado' WHERE id = 8201$$,
-  'el supervisor sigue actualizando otras columnas del reporte');
-SELECT throws_ok($$UPDATE pileteria.reportes SET retener = true WHERE id = 8201$$,
-  '42501', 'La marca retener del reporte la cambia solo un administrador', 'pero no marca retener');
-SELECT lives_ok($$UPDATE pileteria.reportes SET retener = false WHERE id = 8201$$,
-  'repetir el mismo valor no es un cambio');
-RESET ROLE;
-
--- 6. Admin y servidor ------------------------------------------------------------------------------------------------
--- Hoy el admin no tiene política de UPDATE sobre reportes (la matriz de 10_permisos lo fija), así que no cambia la marca
--- por la API; sí puede crear un reporte propio con ella y manejar el ciclo de archivo de las fotos (política ALL).
+-- 5. Admin ------------------------------------------------------------------------------------------------
+-- El admin maneja el ciclo de archivo de las fotos por la API (política ALL).
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
-SELECT lives_ok($$INSERT INTO pileteria.reportes (id, piscina_id, piletero_id, retener) OVERRIDING SYSTEM VALUE VALUES (8204, 9201, '00000000-0000-0000-0000-0000000000a1', true)$$,
-  'el admin crea un reporte con la marca retener');
 SELECT lives_ok($$UPDATE pileteria.reporte_imagenes SET estado_archivo = 'archivada', archivada_en = now() WHERE id = 7201$$,
   'el admin cambia el ciclo de archivo de una foto');
 RESET ROLE;
-SET LOCAL ROLE service_role;
-SELECT lives_ok($$UPDATE pileteria.reportes SET retener = true WHERE id = 8201$$, 'el servidor (service_role) marca un reporte como retener');
-RESET ROLE;
-SELECT is((SELECT retener FROM pileteria.reportes WHERE id = 8201), true, 'la marca quedó puesta');
+SELECT is((SELECT estado_archivo FROM pileteria.reporte_imagenes WHERE id = 7201), 'archivada', 'y el cambio quedó');
 
--- 7. Permisos de las funciones de protección -----------------------------------------------------------------------------
+-- 6. Permisos de las funciones de protección -----------------------------------------------------------------------------
 SELECT is((SELECT bool_or(has_function_privilege(r, f, 'EXECUTE'))
              FROM unnest(ARRAY['anon', 'authenticated']) r,
-                  unnest(ARRAY['pileteria.proteger_ciclo_archivo_imagen()', 'pileteria.proteger_retener_reporte()']) f),
-  false, 'anon y authenticated no ejecutan las funciones de protección');
+                  unnest(ARRAY['pileteria.proteger_ciclo_archivo_imagen()']) f),
+  false, 'anon y authenticated no ejecutan la función de protección');
 SELECT is((SELECT count(*)::int FROM pg_trigger
-            WHERE tgname IN ('trg_proteger_ciclo_archivo_imagen', 'trg_proteger_retener_reporte') AND NOT tgisinternal),
-  2, 'los dos disparadores existen');
+            WHERE tgname = 'trg_proteger_ciclo_archivo_imagen' AND NOT tgisinternal),
+  1, 'el disparador existe');
 
 SELECT * FROM finish();
 ROLLBACK;

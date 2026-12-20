@@ -437,7 +437,6 @@ INSERT INTO matriz_funcs VALUES
  ('pileteria.imagen_url_valida(text)', 'D', '011'),
  ('pileteria.log_reporte_change()', 'D', '001'),
  ('pileteria.proteger_ciclo_archivo_imagen()', 'I', '001'),
- ('pileteria.proteger_retener_reporte()', 'I', '001'),
  ('pileteria.purgar_sync_changes(interval)', 'I', '001'),
  ('pileteria.registrar_ingreso(uuid,text,uuid,timestamptz,numeric,numeric,boolean)', 'D', '011'),
  ('pileteria.stats_autorizar(uuid)', 'D', '001'),
