@@ -38,7 +38,9 @@ jobs:
     container:
       image: ghcr.io/cirruslabs/flutter:3.35.7
     services:
-      db:
+      # Nombre propio (no `db`): el runner pone los servicios de todos los jobs en la misma red, y un segundo `db` (el del job `ci`) se
+      # pisaría con éste cuando corren a la vez.
+      dbcontrato:
         image: public.ecr.aws/supabase/postgres:17.12.0.000
         env:
           POSTGRES_PASSWORD: postgres
@@ -49,7 +51,7 @@ jobs:
           --health-timeout 3s
           --health-retries 30
     env:
-      PGHOST: db
+      PGHOST: dbcontrato
       PGPORT: "5432"
       PGUSER: postgres
       PGPASSWORD: postgres
