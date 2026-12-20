@@ -31,13 +31,17 @@
 -- PARTE 3 · Llamadas. Las RPC que `authenticated` puede ejecutar se llaman de verdad con cada rol y se
 -- compara el resultado (ok, 42501, o el código de error que devuelve la RPC en su JSON).
 --
--- HALLAZGOS que la matriz fija tal como están hoy (ver el cuerpo del PR y el archivo de pendientes):
+-- HALLAZGOS que la matriz fija tal como están hoy (ver el cuerpo del PR y el archivo de pendientes). H1 y H2 siguen
+-- pendientes de Cristian; H3 y H4 ya están decididos:
 --   H1  pileteria.ingresos: la política INSERT solo exige piletero_id = auth.uid(); no mira rol ni cuenta.
 --   H2  pileteria.submit_reporte: admite a cualquier usuario con la piscina en una de sus cuentas
 --       (también un supervisor), mientras que el INSERT directo en reportes exige is_piletero().
---   H3  worker.profiles: cada usuario puede actualizar su propia fila (sin restringir columnas).
+--   Resueltos por decisión de Cristian (no son hallazgos abiertos):
+--   H3  worker.profiles: cada usuario actualiza su propia fila, pero solo nombre, apellido, telefono y avatar_url
+--       (GRANT UPDATE por columna; activo, email y metadata solo el admin, con update_worker_profile).
+--   H4  audit.reporte_log: cerrado a propósito (sin GRANT SELECT) hasta que una pantalla lo necesite.
 BEGIN;
-SELECT plan(93);
+SELECT plan(98);
 
 -- ───────────────────────────── Fixtures (como postgres) ─────────────────────────────
 INSERT INTO auth.users (id) VALUES
@@ -170,7 +174,7 @@ END $f$;
 CREATE TEMP TABLE matriz (tabla text PRIMARY KEY, fx text, sel text, ins text, upd text, del text, ins_sql text,
                           total bigint, colupd text);
 INSERT INTO matriz (tabla, fx, sel, ins, upd, del, ins_sql) VALUES
- ('audit.reporte_log', 'true', 'NNNNNN', 'NNNNNN', 'NNNNNN', 'NNNNNN',   -- H4: la política SELECT existe, pero authenticated no tiene GRANT SELECT
+ ('audit.reporte_log', 'true', 'NNNNNN', 'NNNNNN', 'NNNNNN', 'NNNNNN',   -- H4 (decidido): cerrado a propósito, sin GRANT SELECT para authenticated
   $q$INSERT INTO audit.reporte_log (reporte_id, tipo_evento) VALUES (9101, 'fx')$q$),
  ('clients.cuenta_usuarios', 'true', 'NPPPNT', 'NNNNNS', 'NNNNNT', 'NNNNNT',
   $q$INSERT INTO clients.cuenta_usuarios (cuenta_id, user_id) VALUES ('10000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000e5')$q$),
@@ -237,7 +241,7 @@ INSERT INTO matriz (tabla, fx, sel, ins, upd, del, ins_sql) VALUES
   $q$INSERT INTO stock.marcas (nombre) VALUES ('Fx marca nueva')$q$),
  ('stock.unidades_medida', 'id >= 99000', 'NPPPTT', 'NNNNSS', 'NNNNTT', 'NNNNTT',
   $q$INSERT INTO stock.unidades_medida (nombre, abreviatura) VALUES ('Fx unidad nueva', 'fxn')$q$),
- ('worker.profiles', 'true', 'NPPPPT', 'NNNNNN', 'NPPPPP', 'NNNNNN',   -- H3
+ ('worker.profiles', 'true', 'NPPPPT', 'NNNNNN', 'NPPPPP', 'NNNNNN',   -- H3 (decidido): solo 4 columnas editables, ver las llamadas 45 a 48
   $q$INSERT INTO worker.profiles (id, nombre) VALUES (gen_random_uuid(), 'Fx')$q$),
  ('worker.roles', 'true', 'NTTTTT', 'NNNNNS', 'NNNNNT', 'NNNNNN',
   $q$INSERT INTO worker.roles (codigo, nombre) VALUES ('fx_rol', 'Fx rol')$q$),
@@ -253,6 +257,8 @@ UPDATE matriz m SET colupd = (SELECT a.attname FROM pg_attribute a
 CREATE FUNCTION pg_temp.contar(p_tabla text, p_fx text) RETURNS bigint LANGUAGE plpgsql AS $f$
 DECLARE n bigint;
 BEGIN EXECUTE format('SELECT count(*) FROM %s WHERE %s', p_tabla, p_fx) INTO n; RETURN n; END $f$;
+-- worker.profiles: la primera columna (id) no es editable; la matriz prueba con una de las 4 permitidas.
+UPDATE matriz SET colupd = 'nombre' WHERE tabla = 'worker.profiles';
 UPDATE matriz SET total = pg_temp.contar(tabla, fx);
 
 -- Esperado, expandido a una fila por (tabla, rol, operación).
@@ -358,6 +364,14 @@ SELECT is_empty(
       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')
       AND has_table_privilege('authenticated', c.oid, p)$$,
   'authenticated no puede TRUNCATE ni crear triggers ni FKs sobre las tablas de negocio ni de public');
+
+-- worker.profiles: authenticated solo puede UPDATE de 4 columnas (decisión de Cristian, H3).
+SELECT is(
+  (SELECT array_agg(a.attname::text ORDER BY a.attname) FROM pg_attribute a
+   WHERE a.attrelid = 'worker.profiles'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+     AND has_column_privilege('authenticated', 'worker.profiles', a.attname, 'UPDATE')),
+  ARRAY['apellido', 'avatar_url', 'nombre', 'telefono'],
+  'authenticated solo actualiza nombre, apellido, telefono y avatar_url de worker.profiles');
 
 -- Una aserción por tabla: lo observado coincide con la matriz en los 6 roles × 4 operaciones.
 SELECT is_empty(
@@ -563,7 +577,18 @@ INSERT INTO llamadas VALUES
   $q$SELECT coalesce(array_length(worker.get_users_by_role_for_cuenta('10000000-0000-0000-0000-00000000000a', 'piletero'), 1), 0)::text$q$,
   'err:42501|1|0|0|0|1'),
  (44, 'INVOKER calcular_estado_medicion', $q$SELECT pileteria.calcular_estado_medicion(99001, 7::numeric)::text$q$,
-  'err:42501|sin_rango|sin_rango|sin_rango|sin_rango|sin_rango');
+  'err:42501|sin_rango|sin_rango|sin_rango|sin_rango|sin_rango'),
+ (45, 'worker.profiles: editar el propio nombre sí',
+  $q$UPDATE worker.profiles SET nombre = nombre WHERE id = public.current_uid() RETURNING 'ok'$q$, 'err:42501|ok|ok|ok|ok|ok'),
+ (46, 'worker.profiles: nadie se cambia activo por la API (solo el admin con update_worker_profile)',
+  $q$UPDATE worker.profiles SET activo = true WHERE id = public.current_uid() RETURNING 'ok'$q$,
+  'err:42501|err:42501|err:42501|err:42501|err:42501|err:42501'),
+ (47, 'worker.profiles: nadie se cambia el email por la API',
+  $q$UPDATE worker.profiles SET email = 'x@fx.test' WHERE id = public.current_uid() RETURNING 'ok'$q$,
+  'err:42501|err:42501|err:42501|err:42501|err:42501|err:42501'),
+ (48, 'worker.profiles: nadie se cambia metadata por la API',
+  $q$UPDATE worker.profiles SET metadata = '{}'::jsonb WHERE id = public.current_uid() RETURNING 'ok'$q$,
+  'err:42501|err:42501|err:42501|err:42501|err:42501|err:42501');
 
 CREATE TEMP TABLE obs_l (id int, rol text, res text);
 GRANT SELECT ON llamadas TO anon, authenticated;
