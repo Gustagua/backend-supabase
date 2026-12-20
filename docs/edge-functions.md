@@ -31,6 +31,9 @@ supabase/functions/
 ├── sign-upload/                  # Firma de subidas de fotos a R2 (v1, v2 y v3: docs/sign-upload-v3.md)
 │   └── index.ts, application/, domain/, infra/, providers/
 │
+├── sign-read/                    # Lectura firmada de fotos (links de corta duración: docs/sign-read.md)
+│   └── index.ts, handler.ts, resolver.ts, r2_lectura.ts
+│
 ├── create-worker/                # Alta de trabajadores (solo admin)
 │   └── index.ts, handler.ts, validate.ts
 │
@@ -344,6 +347,15 @@ Payload (`POST`, JSON):
 Si falla el perfil, los roles o las cuentas, se borra el usuario creado (no quedan trabajadores a medias).
 Código: `handler.ts` (flujo, con dependencias inyectadas), `validate.ts` (payload) e `index.ts` (cableado a Supabase);
 tests en `handler_test.ts`.
+
+---
+
+## 🖼️ sign-read
+
+Devuelve un link firmado de corta duración (`{url, expires_at}`) para ver una foto de reporte: se llama con el id de
+`reporte_imagenes` y el JWT del usuario, y responde 403 si la RLS del reporte no le deja ver esa foto. Las fotos son
+privadas (ADR-009): las apps piden el link cada vez que muestran una. Contrato, errores, variables y orden de
+despliegue: [`sign-read.md`](./sign-read.md).
 
 ---
 
