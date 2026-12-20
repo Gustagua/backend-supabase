@@ -17,6 +17,8 @@ on:
       - develop
       - staging
       - production
+    # labeled/unlabeled: ponerle al PR el label `migracion-destructiva` vuelve a correr la guarda de migraciones destructivas.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -88,6 +90,24 @@ jobs:
           done
           echo "la base no levantó" >&2
           exit 1
+
+      # Solo en PR a develop: lo que se promueve a staging y production ya pasó por develop con esta misma guarda.
+      # Una migración NUEVA (que la base del PR no tiene) con DELETE FROM, TRUNCATE, DROP TABLE/COLUMN/SCHEMA o ALTER COLUMN … TYPE
+      # falla salvo con la marca `-- migracion-destructiva: <motivo>` o el label del PR (docs/deploy.md, «Migraciones destructivas»).
+      - name: Migraciones destructivas sin marca
+        env:
+          TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          set -euo pipefail
+          if [ "$BASE_REF" != "develop" ]; then
+            echo "el PR no es a develop ($BASE_REF): se omite"
+            exit 0
+          fi
+          AUTH="Authorization: Basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c "http.extraheader=$AUTH" fetch --depth=1 origin "+refs/heads/develop:refs/remotes/origin/develop"
+          bash scripts/migraciones-destructivas.sh --base origin/develop
 
       - name: Check (bin/check.sh)
         run: bash bin/check.sh
