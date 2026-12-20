@@ -16,6 +16,7 @@
 // El cliente lo guarda en WorkerAuthStorage (Hive cifrado).
 
 import { createClient } from 'jsr:@supabase/supabase-js@2';
+import { reportError } from '../_shared/error-reporter.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -204,6 +205,8 @@ Deno.serve(async (req: Request) => {
         : 500;
 
     logError('issue_worker_token_error', { error: message, status });
+    // Los 401 son esperables (token vencido o ausente): solo se reporta lo que es del servidor.
+    if (status >= 500) await reportError(error, { function: 'issue-worker-token', req });
     return errorResponse(message, status);
   }
 });

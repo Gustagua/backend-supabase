@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { reportError } from "../_shared/error-reporter.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -228,6 +229,7 @@ Deno.serve(async (req: Request) => {
     });
   } catch (error) {
     console.error("Unexpected error:", error);
+    await reportError(error, { function: 'submit-reporte', req });
     return new Response(
       JSON.stringify({ 
         success: false, 

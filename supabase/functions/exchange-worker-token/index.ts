@@ -23,6 +23,7 @@
 
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { estadoUsuario } from './user_status.ts';
+import { reportError } from '../_shared/error-reporter.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -318,6 +319,7 @@ Deno.serve(async (req: Request) => {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     logError('exchange_worker_token_error', { error: message });
+    await reportError(error, { function: 'exchange-worker-token', req });
     return errorResponse(message, 500);
   }
 });

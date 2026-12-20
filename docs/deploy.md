@@ -46,6 +46,7 @@ La conecta Cristian desde el panel de Supabase; los agentes no tienen token ni a
 3. Cargar en cada proyecto la **configuración por entorno** antes de promover (valores en cada proyecto, nunca en el repo):
    - hosts de imágenes permitidos (`imagenes_hosts_permitidos`; staging `dev-cdn.gustagua.com`, producción `cdn.gustagua.com` y `media.gustagua.com`): ver «Imágenes de reportes» en el [README](../README.md);
    - el secreto de Vault `cron_secret` y los secretos de las Edge Functions (`docs/edge-functions.md`).
+   - los secretos de Sentry de las Edge Functions (`SENTRY_DSN`, `SENTRY_ENVIRONMENT` con el nombre del ambiente y `SENTRY_RELEASE`): ver [observabilidad.md](./observabilidad.md). Sin `SENTRY_DSN` las funciones andan igual, pero sin reporte de errores.
 
 Quedan por **infra**, con el OK de Cristian (ADR-004, «Pasos para infra»): el envío inmediato de `staging` y `production` a GitHub, y sacar la aprobación obligatoria de esas dos ramas en Forgejo; tags `promover/production@*` protegidos para que solo los cree Cristian (ADR-010). Hasta que Cristian conecte la integración, el backend **no se despliega solo**: nada de este repo depende de ese paso para mergear.
 

@@ -7,6 +7,7 @@
 // Decisión de Cristian (18/12/2026): solo un admin crea trabajadores y da roles, incluido admin.
 
 import { errorResponse, handleCors, jsonResponse } from '../_shared/cors.ts';
+import { reportError } from '../_shared/error-reporter.ts';
 import { type CreateWorkerInput, validarCreateWorker } from './validate.ts';
 
 export interface CreateWorkerDeps {
@@ -57,6 +58,7 @@ export function crearHandler(deps: CreateWorkerDeps): (req: Request) => Promise<
       return jsonResponse({ success: true, user_id: res.userId });
     } catch (error) {
       console.error('Error en create-worker:', error);
+      await reportError(error, { function: 'create-worker', req });
       return errorResponse('Error interno creando el trabajador', 500);
     }
   };

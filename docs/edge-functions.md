@@ -9,6 +9,7 @@ supabase/functions/
 ├── _shared/                      # Código compartido
 │   ├── notification-types.ts     # Tipos para notificaciones
 │   ├── auth.ts                   # requireServerCaller: solo service role o x-cron-secret
+│   ├── error-reporter.ts         # reportError / reportMessage hacia Sentry
 │   └── sendable.ts               # Interfaz Sendable para canales
 │
 ├── notify/                       # Gestor principal de notificaciones
@@ -33,6 +34,12 @@ supabase/functions/
 └── submit-reporte/               # Procesamiento de reportes
     └── index.ts
 ```
+
+---
+
+## Reporte de errores (Sentry)
+
+Las funciones reportan sus errores a Sentry con `_shared/error-reporter.ts` (`reportError` / `reportMessage`), configurado por los secrets `SENTRY_DSN`, `SENTRY_ENVIRONMENT` y `SENTRY_RELEASE`. Sin `SENTRY_DSN` no se reporta y no falla nada. Qué se manda, cómo probarlo y el registro de los cron en `ops.cron_runs`: [`observabilidad.md`](./observabilidad.md).
 
 ---
 

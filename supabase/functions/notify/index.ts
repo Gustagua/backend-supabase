@@ -26,6 +26,7 @@ import {
 import { isValidChannel } from "./channels/index.ts";
 import { createAndSendNotification, sendFromTemplate, sendBatch } from "../_shared/notify-service.ts";
 import { requireServerCaller } from "../_shared/auth.ts";
+import { reportError } from "../_shared/error-reporter.ts";
 
 // ============================================================================
 // CORS
@@ -178,6 +179,7 @@ Deno.serve(async (req: Request) => {
     }
   } catch (error) {
     console.error('Handler error:', error);
+    await reportError(error, { function: 'notify', req });
     return new Response(
       JSON.stringify({ 
         success: false, 
