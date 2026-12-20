@@ -41,7 +41,7 @@
 --       (GRANT UPDATE por columna; activo, email y metadata solo el admin, con update_worker_profile).
 --   H4  audit.reporte_log: cerrado a propósito (sin GRANT SELECT) hasta que una pantalla lo necesite.
 BEGIN;
-SELECT plan(100);
+SELECT plan(101);
 
 -- ───────────────────────────── Fixtures (como postgres) ─────────────────────────────
 INSERT INTO auth.users (id) VALUES
@@ -120,6 +120,8 @@ INSERT INTO pileteria.reporte_tareas (reporte_id, tarea_id) VALUES (9101, 99001)
 INSERT INTO pileteria.reporte_item_ops (piletero_id, client_local_id, reporte_id, item_id, resultado) VALUES
   ('00000000-0000-0000-0000-0000000000b2', 'fx-op-a', 9101, 99001, '{}'),
   ('00000000-0000-0000-0000-0000000000c3', 'fx-op-b', 9102, 99001, '{}');
+INSERT INTO pileteria.firmas_solicitadas (piletero_id, cantidad) VALUES
+  ('00000000-0000-0000-0000-0000000000b2', 1), ('00000000-0000-0000-0000-0000000000c3', 1);
 INSERT INTO pileteria.fotos_subidas (piletero_id, foto_id, reporte_local_id, clave, url, tipo, bytes_declarados) VALUES
   ('00000000-0000-0000-0000-0000000000b2', '00000000-0000-4000-8000-0000000000a1', 'fx-rep-a', 'reportes/fx/a.jpg', 'http://sb.test/a.jpg', 'image/jpeg', 10),
   ('00000000-0000-0000-0000-0000000000c3', '00000000-0000-4000-8000-0000000000b1', 'fx-rep-b', 'reportes/fx/b.jpg', 'http://sb.test/b.jpg', 'image/jpeg', 10);
@@ -206,6 +208,8 @@ INSERT INTO matriz (tabla, fx, sel, ins, upd, del, ins_sql) VALUES
   $q$INSERT INTO pileteria.piscinas (cuenta_id, nombre) VALUES ('10000000-0000-0000-0000-00000000000a', 'Fx piscina nueva')$q$),
  ('pileteria.propiedad_mediciones', 'propiedad_id >= 99000', 'NTTTTT', 'NNNNNS', 'NNNNNT', 'NNNNNT',
   $q$INSERT INTO pileteria.propiedad_mediciones (propiedad_id, medicion_tipo_id) VALUES (99002, 99001)$q$),
+ ('pileteria.firmas_solicitadas', 'true', 'NPPNNN', 'NNNNNN', 'NNNNNN', 'NNNNNN',
+  $q$INSERT INTO pileteria.firmas_solicitadas (piletero_id, cantidad) VALUES (public.current_uid(), 1)$q$),
  ('pileteria.fotos_subidas', 'true', 'NPPNNN', 'NNNNNN', 'NNNNNN', 'NNNNNN',
   $q$INSERT INTO pileteria.fotos_subidas (piletero_id, foto_id, estado) VALUES (public.current_uid(), gen_random_uuid(), 'descartada')$q$),
  ('pileteria.propiedades', 'id >= 99000', 'NPPPPT', 'NNNNNS', 'NNNNNT', 'NNNNNT',
@@ -412,6 +416,7 @@ INSERT INTO matriz_funcs VALUES
  ('pileteria.add_product_to_report(bigint,bigint,numeric,text,text,timestamptz,text)', 'D', '011'),
  ('pileteria.calcular_estado_medicion(integer,numeric)', 'I', '111'),
  ('pileteria.can_add_product_to_report(bigint)', 'D', '011'),
+ ('pileteria.firmas_solicitar(uuid,integer,integer,interval)', 'D', '001'),
  ('pileteria.fotos_confirmar(uuid,uuid)', 'D', '001'),
  ('pileteria.fotos_descartar(uuid,uuid)', 'D', '001'),
  ('pileteria.fotos_firmar(uuid,uuid,text,text,text,text,bigint,integer,interval)', 'D', '001'),

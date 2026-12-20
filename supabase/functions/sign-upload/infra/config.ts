@@ -7,12 +7,12 @@ export interface SignUploadRuntimeConfig {
 }
 
 export function loadRuntimeConfig(): SignUploadRuntimeConfig {
-  const maxFilesPerHour = Number(Deno.env.get('SIGN_UPLOAD_MAX_FILES_PER_HOUR') || '50');
+  const maxFilesPerHour = Math.floor(Number(Deno.env.get('SIGN_UPLOAD_MAX_FILES_PER_HOUR') || '50'));
   const allowMultiAttemptResponse =
     (Deno.env.get('SIGN_UPLOAD_MULTI_ATTEMPT') || 'true').toLowerCase() !== 'false';
 
   return {
-    maxFilesPerHour: Number.isFinite(maxFilesPerHour) ? maxFilesPerHour : 50,
+    maxFilesPerHour: Number.isFinite(maxFilesPerHour) && maxFilesPerHour > 0 ? maxFilesPerHour : 50,
     allowMultiAttemptResponse,
   };
 }

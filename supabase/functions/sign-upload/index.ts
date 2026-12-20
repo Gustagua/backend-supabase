@@ -1,9 +1,10 @@
-import type { UploadRequest } from './domain/upload_types.ts';
 import { buildSignUploadResponse } from './application/sign_upload_usecase.ts';
 import { authenticateRequest } from './infra/auth.ts';
 import { createUploadSigners, loadRuntimeConfig } from './infra/config.ts';
 import { logError, logInfo } from './infra/logger.ts';
-import { checkHourlyRateLimit } from './infra/rate_limit.ts';
+import { createFirmasRegistroFromEnv } from './infra/rate_limit.ts';
+import { ErrorLegacy } from './domain/legacy_guards.ts';
+import { ejecutarLegacy } from './application/sign_upload_legacy_http.ts';
 import { reportError } from '../_shared/error-reporter.ts';
 import { esPedidoV3 } from './domain/upload_v3.ts';
 import { ejecutarV3 } from './application/sign_upload_v3_http.ts';
@@ -15,33 +16,8 @@ const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type, x-sign-upload-version',
+  'Access-Control-Expose-Headers': 'Retry-After',
 };
-
-function normalizeRequest(req: Request, body: Record<string, unknown>): UploadRequest {
-  const files = Array.isArray(body.files)
-    ? body.files.map((file) => String(file))
-    : body.filename
-      ? [String(body.filename)]
-      : [];
-
-  if (files.length === 0) {
-    throw new Error('Missing filename or files');
-  }
-
-  const url = new URL(req.url);
-  const queryVersion = url.searchParams.get('v');
-  const headerVersion = req.headers.get('x-sign-upload-version');
-  const bodyVersion = body.response_version;
-  const wantsV2 =
-    queryVersion === '2' || headerVersion === '2' || Number(bodyVersion ?? 1) === 2;
-
-  return {
-    files,
-    reportId: String(body.report_id ?? body.reportId ?? 'unknown'),
-    contentType: String(body.content_type ?? 'image/jpeg'),
-    responseVersion: wantsV2 ? 2 : 1,
-  };
-}
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -53,14 +29,22 @@ function json(data: unknown, status = 200): Response {
   });
 }
 
-function jsonError(message: string, status: number, code?: string): Response {
-  return json(
+function jsonError(
+  message: string,
+  status: number,
+  code?: string,
+  retryAfterSeg?: number
+): Response {
+  const response = json(
     {
       error: message,
       code,
+      ...(retryAfterSeg === undefined ? {} : { retry_after: retryAfterSeg }),
     },
     status
   );
+  if (retryAfterSeg !== undefined) response.headers.set('Retry-After', String(retryAfterSeg));
+  return response;
 }
 
 Deno.serve(async (req) => {
@@ -116,27 +100,23 @@ Deno.serve(async (req) => {
       });
     }
 
-    const uploadRequest = normalizeRequest(req, body);
-    const user = await authenticateRequest(req);
     const runtime = loadRuntimeConfig();
-
-    const rateLimitExceeded = await checkHourlyRateLimit({
-      jwt: user.jwt,
-      maxFilesPerHour: runtime.maxFilesPerHour,
-    });
-
-    if (rateLimitExceeded) {
-      return jsonError('Rate limit exceeded', 429, 'UPLOAD_RATE_LIMIT');
-    }
-
-    const signers = createUploadSigners();
-    const response = await buildSignUploadResponse({
-      request: uploadRequest,
-      userId: user.id,
-      primarySigner: signers.r2,
-      fallbackSigner: signers.supabase,
-      allowMultiAttemptResponse: runtime.allowMultiAttemptResponse,
-      startedAt,
+    const { pedido: uploadRequest, respuesta: response } = await ejecutarLegacy(req, body, {
+      autenticar: () => authenticateRequest(req),
+      // Cuenta pedidos de firma (no filas de reporte_imagenes) y falla cerrado: sin registro, no se firma.
+      registro: createFirmasRegistroFromEnv,
+      limitePorHora: runtime.maxFilesPerHour,
+      firmar: (pedido, userId) => {
+        const signers = createUploadSigners();
+        return buildSignUploadResponse({
+          request: pedido,
+          userId,
+          primarySigner: signers.r2,
+          fallbackSigner: signers.supabase,
+          allowMultiAttemptResponse: runtime.allowMultiAttemptResponse,
+          startedAt,
+        });
+      },
     });
 
     logInfo('sign-upload success', {
@@ -150,6 +130,17 @@ Deno.serve(async (req) => {
 
     return json(response);
   } catch (error) {
+    if (error instanceof ErrorLegacy) {
+      logError('sign-upload rejected', {
+        event: 'sign_upload_rejected',
+        status: error.status,
+        code: error.code,
+        duration_ms: Date.now() - startedAt,
+      });
+      if (error.status >= 500) await reportError(error, { function: 'sign-upload', req });
+      return jsonError(error.message, error.status, error.code, error.retryAfterSeg);
+    }
+
     const message = error instanceof Error ? error.message : String(error);
 
     const status =
