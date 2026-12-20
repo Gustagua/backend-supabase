@@ -34,6 +34,7 @@ docker compose -p mi-agente -f compose.dev.yml down -v     # tirar la base
 - Tests pgTAP en `supabase/tests/`.. `supabase/tests/10_permisos.sql` es la **matriz de permisos por rol** (anon, piletero A y B, supervisor, gestor de stock y admin): cada tabla de negocio con SELECT, INSERT, UPDATE y DELETE, y cada función con su EXECUTE y sus llamadas. Una tabla o función nueva sin fila en la matriz rompe el check: agregala con su letra por rol (la leyenda está en el encabezado del archivo).
 - Las copias de seguridad usan su propia imagen (`dockerfile.backup`, cliente Postgres 17): `docker compose -f compose.dev.yml build backup` una vez, y `… run --rm backup bash scripts/backup-prueba.sh`.
 - CI de PR: `.forgejo/workflows/ci.yml` corre `bin/check.sh` (en modo `CI_SIN_COMPOSE=1`, con la base como servicio del job) en cada PR a `develop`, `staging` y `production`; el status es `ci / check (pull_request)`.
+- Tests de servidor de la sincronización (qué cubre cada uno, cómo el CI falla si uno falla) y el carril de contrato del mobile, que corre en los PR que tocan `submit_reporte` como job **no requerido** (`.forgejo/workflows/contrato.yml`): [`docs/tests-servidor.md`](./docs/tests-servidor.md).
 
 ## Copias de seguridad
 

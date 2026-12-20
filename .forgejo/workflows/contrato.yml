@@ -1,0 +1,140 @@
+# Carril de contrato de la cola de reportes del mobile contra el backend de este PR. NO es un check requerido.
+#
+# Decisión del orquestador (18/12/2026, por el mapa de decisiones; issue backend-supabase#42): el carril de contrato del mobile
+# (`bin/contrato.sh` de front-pileteria-pileteros-mobile, #18) corre también acá, como job no requerido, en los PR que cambian
+# migraciones o funciones que tocan `submit_reporte`. Cubre el riesgo de que el backend cambie `submit_reporte` y rompa la cola
+# del mobile sin enterarse (como pasó con backend-supabase#8). Volverlo requerido es otra decisión (de Cristian).
+#
+# Cómo: trae `develop` del mobile y corre SU test/contrato/ (el procesador real de la cola, por PostgREST) contra las migraciones
+# de este PR. El job corre dentro de un contenedor del runner, sin Docker anidado: `bin/contrato.sh` (compose) no se puede usar, así que
+# scripts/contrato-ci.sh hace lo mismo con la base como servicio del job y PostgREST como binario (ver ese script).
+#
+# Cuándo corre: el filtro `paths` deja pasar solo los PR que tocan migraciones, las funciones del reporte o este mismo workflow; y el
+# primer paso mira el diff: si no menciona `submit_reporte` ni las tablas que escribe, el resto de los pasos se omite (el job queda verde).
+#
+# Acceso al mobile (repo privado en la forja): se usa el token del propio job. Si la forja no lo deja leer otro repo, el job
+# falla con ese aviso (no bloquea el merge: no es requerido); darle acceso es de Cristian (docs/tests-servidor.md).
+name: contrato
+
+on:
+  pull_request:
+    branches:
+      - develop
+    paths:
+      - 'supabase/migrations/**'
+      - 'supabase/functions/submit-reporte/**'
+      - 'supabase/functions/_shared/**'
+      - 'scripts/contrato-ci.sh'
+      - '.forgejo/workflows/contrato.yml'
+
+concurrency:
+  group: contrato-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contrato:
+    runs-on: docker
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/cirruslabs/flutter:3.35.7
+    services:
+      db:
+        image: public.ecr.aws/supabase/postgres:17.12.0.000
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_HOST_AUTH_METHOD: md5
+        options: >-
+          --health-cmd "pg_isready -U postgres -h 127.0.0.1"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: postgres
+      PGSSLMODE: disable
+    steps:
+      - name: Checkout del PR y de su base
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          BASE_REF: ${{ github.base_ref }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory '*'
+          # Dentro de la red del runner el Forgejo se llama «forgejo» (la URL pública es localhost y no resuelve desde el job).
+          case "$SERVER_URL" in
+            http://localhost:*|http://127.0.0.1:*) SERVER_URL="http://forgejo:3000" ;;
+          esac
+          AUTH="Authorization: Basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          mkdir -p backend
+          cd backend
+          git init -q .
+          git remote add origin "$SERVER_URL/$REPO.git"
+          git -c "http.extraheader=$AUTH" fetch --no-tags --depth=200 origin "$REF" "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          git checkout -q FETCH_HEAD
+          git log -1 --oneline
+
+      - name: ¿El PR toca lo que usa la cola de reportes?
+        id: relevancia
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          cd backend
+          # Archivos propios del carril: siempre corre (así se prueba a sí mismo).
+          if git diff --name-only "origin/$BASE_REF...HEAD" 2>/dev/null | grep -qE '^(scripts/contrato-ci\.sh|\.forgejo/workflows/contrato\.yml)$'; then
+            echo "relevante=si" >> "$GITHUB_OUTPUT"; echo "toca el carril de contrato"; exit 0
+          fi
+          # La función `submit-reporte` entera, o migraciones/funciones cuyo texto nuevo menciona submit_reporte o lo que escribe.
+          if git diff --name-only "origin/$BASE_REF...HEAD" | grep -qE '^supabase/functions/submit-reporte/'; then
+            echo "relevante=si" >> "$GITHUB_OUTPUT"; echo "toca la Edge Function submit-reporte"; exit 0
+          fi
+          if git diff -U0 "origin/$BASE_REF...HEAD" -- supabase/migrations supabase/functions \
+              | grep -E '^\+' | grep -qiE 'submit_reporte|pileteria\.reportes|reporte_imagenes|reporte_mediciones|reporte_tareas|reporte_items|fotos_subidas'; then
+            echo "relevante=si" >> "$GITHUB_OUTPUT"; echo "el diff menciona submit_reporte o sus tablas"; exit 0
+          fi
+          echo "relevante=no" >> "$GITHUB_OUTPUT"
+          echo "el PR no toca submit_reporte ni sus tablas: no hace falta el carril de contrato"
+
+      - name: Herramientas (psql 17, xz, curl)
+        if: steps.relevancia.outputs.relevante == 'si'
+        run: |
+          set -euo pipefail
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates curl postgresql-common xz-utils
+          /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends postgresql-client-17
+
+      - name: Checkout de develop del mobile
+        if: steps.relevancia.outputs.relevante == 'si'
+        env:
+          TOKEN: ${{ github.token }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          case "$SERVER_URL" in
+            http://localhost:*|http://127.0.0.1:*) SERVER_URL="http://forgejo:3000" ;;
+          esac
+          AUTH="Authorization: Basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          mkdir -p mobile
+          cd mobile
+          git init -q .
+          git remote add origin "$SERVER_URL/Gustagua/front-pileteria-pileteros-mobile.git"
+          if ! git -c "http.extraheader=$AUTH" fetch --no-tags --depth=1 origin develop; then
+            echo "No pude leer front-pileteria-pileteros-mobile con el token del job: la forja no deja leer otro repo de la org." >&2
+            echo "Hace falta darle acceso (docs/tests-servidor.md, «Carril de contrato en el CI»)." >&2
+            exit 1
+          fi
+          git checkout -q FETCH_HEAD
+          git log -1 --oneline
+
+      - name: Contrato (test/contrato del mobile contra las migraciones del PR)
+        if: steps.relevancia.outputs.relevante == 'si'
+        env:
+          CONTRATO_MOBILE_DIR: ${{ github.workspace }}/mobile
+        run: bash backend/scripts/contrato-ci.sh
