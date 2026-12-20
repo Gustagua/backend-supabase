@@ -46,13 +46,13 @@ SELECT is((SELECT row(estado_archivo, archivada_en, bytes_original, bytes_actual
 
 -- 2. Restricciones (como el dueño de las tablas, para ver solo el CHECK) --------------------------------------------
 SELECT throws_ok($$UPDATE pileteria.reporte_imagenes SET estado_archivo = 'borrada' WHERE id = 7201$$,
-  '23514', NULL, 'estado_archivo solo admite activa, recomprimida o archivada');
+  '23514', NULL, 'estado_archivo solo admite activa o archivada');
 SELECT throws_ok($$UPDATE pileteria.reporte_imagenes SET estado_archivo = 'archivada' WHERE id = 7201$$,
   '23514', NULL, 'una foto archivada exige archivada_en');
 SELECT throws_ok($$UPDATE pileteria.reporte_imagenes SET bytes_actual = -1 WHERE id = 7201$$,
   '23514', NULL, 'los bytes no son negativos');
-SELECT lives_ok($$UPDATE pileteria.reporte_imagenes SET estado_archivo = 'recomprimida', bytes_original = 4000000, bytes_actual = 900000 WHERE id = 7201$$,
-  'el servidor (dueño de la tabla) marca una foto recomprimida con sus tamaños');
+SELECT lives_ok($$UPDATE pileteria.reporte_imagenes SET bytes_original = 4000000, bytes_actual = 4000000 WHERE id = 7201$$,
+  'el servidor (dueño de la tabla) carga los tamaños de una foto');
 SELECT lives_ok($$UPDATE pileteria.reporte_imagenes SET estado_archivo = 'archivada', archivada_en = now() WHERE id = 7201$$,
   'y la archiva con su fecha');
 SELECT lives_ok($$UPDATE pileteria.reporte_imagenes SET estado_archivo = 'activa', archivada_en = NULL, bytes_original = NULL, bytes_actual = NULL WHERE id = 7201$$,

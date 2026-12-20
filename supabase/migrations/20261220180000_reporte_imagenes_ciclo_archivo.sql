@@ -8,12 +8,12 @@
 -- leen ni las escriben, y los INSERT directos y las RPC `submit_reporte*` siguen funcionando sin tocarlas).
 --
 --   pileteria.reporte_imagenes
---     estado_archivo  TEXT NOT NULL DEFAULT 'activa'   ciclo de archivo: activa | recomprimida | archivada.
+--     estado_archivo  TEXT NOT NULL DEFAULT 'activa'   ciclo de archivo: activa | archivada (no se recomprime: ADR-009).
 --                                                      NO es `estado_foto` (pendiente | vinculada | descartada,
 --                                                      #40), que es el estado del ENVÍO de la foto.
 --     archivada_en    TIMESTAMPTZ NULL                 cuándo se archivó (obligatoria si estado_archivo = 'archivada').
 --     bytes_original  BIGINT NULL                      tamaño de la foto al subirla (lo carga el backfill de B-23b).
---     bytes_actual    BIGINT NULL                      tamaño actual (distinto de bytes_original si se recomprimió).
+--     bytes_actual    BIGINT NULL                      tamaño actual del objeto (sirve para medir el bucket).
 --
 -- RLS de las columnas nuevas (la RLS es la única barrera): las escribe el servidor (service_role, el job de archivado
 -- de #27, el backfill de B-23b y las funciones SECURITY DEFINER) o un admin (su política ALL ya le deja escribir en
@@ -41,20 +41,20 @@ ALTER TABLE pileteria.reporte_imagenes
 
 ALTER TABLE pileteria.reporte_imagenes
   ADD CONSTRAINT reporte_imagenes_estado_archivo_check
-    CHECK (estado_archivo IN ('activa', 'recomprimida', 'archivada')),
+    CHECK (estado_archivo IN ('activa', 'archivada')),
   ADD CONSTRAINT reporte_imagenes_archivada_en_check
     CHECK (estado_archivo <> 'archivada' OR archivada_en IS NOT NULL),
   ADD CONSTRAINT reporte_imagenes_bytes_check
     CHECK ((bytes_original IS NULL OR bytes_original >= 0) AND (bytes_actual IS NULL OR bytes_actual >= 0));
 
 COMMENT ON COLUMN pileteria.reporte_imagenes.estado_archivo IS
-  'Ciclo de archivo de la foto: activa (como se subió), recomprimida (se redujo su tamaño) o archivada (el objeto ya no está; se conserva la fila y la url). No es estado_foto, que es el estado del envío.';
+  'Ciclo de archivo de la foto: activa (como se subió) o archivada (el objeto ya no está; se conserva la fila y la url). No es estado_foto, que es el estado del envío.';
 COMMENT ON COLUMN pileteria.reporte_imagenes.archivada_en IS
   'Cuándo se archivó la foto. Obligatoria si estado_archivo = ''archivada''; NULL en otro caso.';
 COMMENT ON COLUMN pileteria.reporte_imagenes.bytes_original IS
   'Tamaño en bytes de la foto al subirla. NULL hasta el backfill del inventario de R2 (B-23b).';
 COMMENT ON COLUMN pileteria.reporte_imagenes.bytes_actual IS
-  'Tamaño actual en bytes (distinto de bytes_original si se recomprimió). NULL hasta el backfill.';
+  'Tamaño actual en bytes del objeto (sirve para medir el bucket). NULL hasta el backfill.';
 
 -- 2. Disparador de protección ------------------------------------------------------------------------------------
 -- Solo ve al cliente (rol `authenticated` o `anon`). Las funciones SECURITY DEFINER (dueño postgres), el service_role
