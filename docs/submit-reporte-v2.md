@@ -65,6 +65,6 @@ Un permiso denegado **con** sesión válida (`42501` + 403, por ejemplo si un de
 
 ## Lo que no cambia
 
-`pileteria.submit_reporte` y el insert directo en `pileteria.reporte_imagenes` (política `pileteria_reporte_imagenes_insert_authenticated`, que sigue exigiendo una URL permitida: una foto `pendiente` no se puede insertar a mano). Las filas existentes quedan `vinculada`, con su URL, y `foto_id` nulo.
+`pileteria.submit_reporte` y el insert directo en `pileteria.reporte_imagenes` (política `pileteria_reporte_imagenes_insert_authenticated`, que sigue exigiendo una URL permitida y ahora además solo admite la vía vieja: `foto_id` y `clave` nulos y `estado_foto = 'vinculada'`; esas columnas las fija el servidor, así que una foto `pendiente` o `descartada`, o una clave de objeto, no se pueden insertar a mano; la tabla además exige `foto_id` en toda foto `pendiente`). Las filas existentes quedan `vinculada`, con su URL, y `foto_id` nulo.
 
 **Orden de despliegue** (informe §6.8): la web de supervisores tiene que mostrar una foto `pendiente` (sin URL) **antes** de que salga la app que usa esta función.

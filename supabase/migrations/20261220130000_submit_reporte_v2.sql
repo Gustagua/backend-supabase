@@ -33,6 +33,8 @@ ALTER TABLE pileteria.reporte_imagenes
     CHECK (estado_foto IN ('pendiente', 'vinculada', 'descartada')),
   ADD CONSTRAINT reporte_imagenes_url_segun_estado_check
     CHECK (estado_foto <> 'vinculada' OR url IS NOT NULL),
+  ADD CONSTRAINT reporte_imagenes_pendiente_con_foto_id_check
+    CHECK (estado_foto <> 'pendiente' OR foto_id IS NOT NULL),
   ADD CONSTRAINT reporte_imagenes_reporte_foto_key UNIQUE (reporte_id, foto_id);
 
 COMMENT ON COLUMN pileteria.reporte_imagenes.foto_id IS
@@ -41,6 +43,28 @@ COMMENT ON COLUMN pileteria.reporte_imagenes.clave IS
   'Clave del objeto en el almacenamiento, armada por el servidor al vincular la foto (sign-upload v3). NULL mientras está pendiente.';
 COMMENT ON COLUMN pileteria.reporte_imagenes.estado_foto IS
   'Estado del envío de la foto: pendiente (declarada por el reporte, todavía no llegó; sin URL), vinculada (el servidor la tiene y la unió al reporte) o descartada (el piletero la descartó con constancia).';
+
+-- 1b. Política INSERT: la vía directa del cliente es solo la vieja (foto con URL permitida, ya vinculada y sin id ni
+--     clave). foto_id, clave y estado_foto los fija el servidor (submit_reporte_v2 y sign-upload v3, SECURITY DEFINER o
+--     service_role): si no, el piletero se insertaría una foto «descartada», «vinculada» sin pasar por el servidor o con
+--     la clave de un objeto de otro usuario.
+DROP POLICY IF EXISTS pileteria_reporte_imagenes_insert_authenticated ON pileteria.reporte_imagenes;
+
+CREATE POLICY pileteria_reporte_imagenes_insert_authenticated
+ON pileteria.reporte_imagenes FOR INSERT TO authenticated
+WITH CHECK (
+  (
+    public.is_admin()
+    OR reporte_id IN (
+      SELECT id FROM pileteria.reportes
+      WHERE piletero_id = (SELECT public.current_uid())
+    )
+  )
+  AND pileteria.imagen_url_valida(url)
+  AND foto_id IS NULL
+  AND clave IS NULL
+  AND estado_foto = 'vinculada'
+);
 
 -- 2. La función.
 CREATE OR REPLACE FUNCTION pileteria.submit_reporte_v2(
@@ -112,6 +136,9 @@ BEGIN
   LOOP
     BEGIN
       v_foto_txt := (v_foto_txt::JSONB #>> '{}');
+      IF v_foto_txt IS NULL THEN  -- un null de JSON no es un id
+        RAISE invalid_text_representation;
+      END IF;
       IF NOT (v_foto_txt::UUID = ANY (v_fotos)) THEN
         v_fotos := v_fotos || v_foto_txt::UUID;
       END IF;

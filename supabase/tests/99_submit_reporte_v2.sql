@@ -3,7 +3,7 @@
 -- ids de foto (el reporte no espera a las fotos) y estado de cada foto en la respuesta.
 -- La función actual (submit_reporte) no cambia de comportamiento.
 BEGIN;
-SELECT plan(76);
+SELECT plan(82);
 
 -- Devuelve {sqlstate, message, detail, hint} del error de una llamada (o NULL si no falla).
 CREATE FUNCTION pg_temp.err(p_sql TEXT) RETURNS TEXT[] LANGUAGE plpgsql AS $$
@@ -41,6 +41,7 @@ INSERT INTO pileteria.tareas (id, nombre) OVERRIDING SYSTEM VALUE VALUES (9901, 
 CREATE TEMP TABLE fx AS SELECT id AS ph_id FROM pileteria.medicion_tipos WHERE codigo = 'ph';
 GRANT SELECT ON fx TO authenticated;
 
+SELECT set_config('app.settings.supabase_url', 'http://sb.test', true);
 CREATE TEMP TABLE res (n INT PRIMARY KEY, r JSONB);
 GRANT ALL ON res TO authenticated;
 
@@ -238,6 +239,12 @@ SELECT throws_ok($$SELECT pileteria.submit_reporte_v2(9901, NULL, 'bueno')$$,
 SELECT throws_ok($$SELECT pileteria.submit_reporte_v2(9901, 'rep-99-rango5', 'bueno', NULL, NULL, '[]', '[]', '[]',
   '["no-es-un-uuid"]')$$,
   'PT422', 'valor_fuera_de_rango', 'un id de foto que no es UUID se rechaza');
+SELECT throws_ok($$SELECT pileteria.submit_reporte_v2(9901, 'rep-99-rango7', 'bueno', NULL, NULL, '[]', '[]', '[]',
+  '[null]')$$,
+  'PT422', 'valor_fuera_de_rango', 'un null dentro de p_fotos se rechaza (no guarda una foto sin id)');
+SELECT throws_ok($$SELECT pileteria.submit_reporte_v2(9901, 'rep-99-rango8', 'bueno', NULL, NULL, '[]', '[]', '[]',
+  '["aaaaaaaa-0000-4000-8000-000000000001", null]')$$,
+  'PT422', 'valor_fuera_de_rango', 'ni acompañado de ids válidos');
 SELECT throws_ok($$SELECT pileteria.submit_reporte_v2(9901, 'rep-99-rango6', 'bueno', NULL, NULL, '[]', '[]', '[]',
   '{"foto": "x"}')$$,
   'PT422', 'valor_fuera_de_rango', 'p_fotos que no es una lista se rechaza');
@@ -275,9 +282,26 @@ SELECT throws_ok($$INSERT INTO pileteria.reporte_imagenes (reporte_id, foto_id, 
   VALUES ((SELECT id FROM pileteria.reportes WHERE client_local_id = 'rep-99-1' AND piletero_id = auth.uid()),
           'aaaaaaaa-0000-4000-8000-0000000000ff', 'pendiente')$$,
   '42501', NULL, 'el piletero no inserta a mano una foto pendiente sin URL');
+-- Ni con estado, id o clave que solo fija el servidor, aunque la URL sea válida.
+SELECT throws_ok($$INSERT INTO pileteria.reporte_imagenes (reporte_id, url, estado_foto)
+  VALUES ((SELECT id FROM pileteria.reportes WHERE client_local_id = 'rep-99-1' AND piletero_id = auth.uid()),
+          'http://sb.test/storage/v1/object/public/reportes/x.jpg', 'descartada')$$,
+  '42501', NULL, 'el piletero no inserta a mano una foto «descartada»');
+SELECT throws_ok($$INSERT INTO pileteria.reporte_imagenes (reporte_id, url, clave)
+  VALUES ((SELECT id FROM pileteria.reportes WHERE client_local_id = 'rep-99-1' AND piletero_id = auth.uid()),
+          'http://sb.test/storage/v1/object/public/reportes/x.jpg', 'reportes/otro-usuario/x/y.jpg')$$,
+  '42501', NULL, 'el piletero no inserta a mano una clave de objeto');
+SELECT throws_ok($$INSERT INTO pileteria.reporte_imagenes (reporte_id, url, foto_id)
+  VALUES ((SELECT id FROM pileteria.reportes WHERE client_local_id = 'rep-99-1' AND piletero_id = auth.uid()),
+          'http://sb.test/storage/v1/object/public/reportes/x.jpg', 'aaaaaaaa-0000-4000-8000-0000000000fe')$$,
+  '42501', NULL, 'el piletero no inserta a mano un foto_id');
+SELECT lives_ok($$INSERT INTO pileteria.reporte_imagenes (reporte_id, url)
+  VALUES ((SELECT id FROM pileteria.reportes WHERE client_local_id = 'rep-99-1' AND piletero_id = auth.uid()),
+          'http://sb.test/storage/v1/object/public/reportes/x.jpg')$$,
+  'la vía vieja (foto con URL permitida) sigue funcionando');
 -- Q no ve las fotos de P; P ve las suyas.
 SELECT is((SELECT count(*)::int FROM pileteria.reporte_imagenes WHERE reporte_id = (SELECT (r->>'reporte_id')::bigint FROM res WHERE n = 1)),
-  4, 'P ve las fotos de su reporte');
+  5, 'P ve las fotos de su reporte (4 declaradas y 1 de la vía vieja)');
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000099b2', true);
 SELECT is((SELECT count(*)::int FROM pileteria.reporte_imagenes WHERE reporte_id = (SELECT (r->>'reporte_id')::bigint FROM res WHERE n = 1)),
   0, 'Q no ve las fotos del reporte de P');
