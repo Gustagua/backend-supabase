@@ -24,6 +24,23 @@ contiene() { if printf '%s' "$ULTIMA" | grep -qF -- "$1"; then ok "$2"; else mal
 
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 
+# ---------------------------------------------------------------- supabase/config.toml (lo lee la integración Git de Supabase)
+# La integración despliega SOLO las Edge Functions declaradas en config.toml: cada carpeta de supabase/functions/ tiene que estar declarada.
+sin_declarar=""
+for d in "$REPO"/supabase/functions/*/; do
+  f="$(basename "$d")"
+  case "$f" in _*) continue ;; esac
+  grep -qE "^\[functions\.$f\]" "$REPO/supabase/config.toml" || sin_declarar="$sin_declarar $f"
+done
+if [ -z "$sin_declarar" ]; then ok "todas las Edge Functions están declaradas en supabase/config.toml"; else mal "Edge Functions sin declarar en supabase/config.toml (la integración Git no las despliega):$sin_declarar"; fi
+# La CLI tiene que poder leer el config.toml del repo (si no, la integración falla antes de aplicar nada). Sin conexión: el error esperado es de red.
+if command -v supabase >/dev/null 2>&1; then
+  salida="$(cd "$REPO" && supabase db push --dry-run --db-url 'postgresql://u:p@127.0.0.1:1/x?sslmode=disable' 2>&1)"
+  if printf '%s' "$salida" | grep -qiE 'no longer supported|invalid config|failed to parse config|decoding failed'; then mal "la Supabase CLI rechaza supabase/config.toml" "$salida"; else ok "la Supabase CLI lee supabase/config.toml (sin error de configuración)"; fi
+else
+  echo "# sin la Supabase CLI: se omite la prueba de lectura de config.toml"
+fi
+
 # ---------------------------------------------------------------- migraciones-destructivas.sh
 G="$REPO/scripts/migraciones-destructivas.sh"
 M="$T/mig"; mkdir -p "$M"

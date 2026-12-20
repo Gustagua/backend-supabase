@@ -59,7 +59,13 @@ DATABASE_URL='postgresql://…' bash scripts/verificar-migraciones-remotas.sh
 
 Compara `supabase_migrations.schema_migrations` del proyecto con `supabase/migrations/`, solo lee, y sale con 0 si coinciden. Si dice que hay migraciones del repo sin aplicar, la integración no corrió o falló (mirar el panel de Supabase, pestaña de la integración); si dice que hay migraciones remotas que el repo no tiene, alguien aplicó algo a mano: no se resuelve editando el historial, se escribe una migración que lo reconcilie.
 
-Al conectar la integración por primera vez, Cristian confirma además en el panel que **también despliega las Edge Functions** de `supabase/functions/`; si no lo hiciera, se siguen desplegando con `supabase functions deploy` a mano hasta resolverlo (lo anota Cristian en este documento).
+### Edge Functions
+
+La integración Git de Supabase despliega **solo las Edge Functions declaradas en `supabase/config.toml`** (una sección `[functions.<nombre>]` por función). Las 10 de `supabase/functions/` están declaradas, con el `verify_jwt` con que se desplegaban hasta ahora (`false` en `sign-upload`, `issue-worker-token` y `exchange-worker-token`, que validan la auth ellas mismas; `true` en el resto, que es el valor por defecto). Una función nueva se declara en `config.toml` **en el mismo PR** que la crea: `scripts/test-pipeline-despliegue.sh` (parte de `bin/check.sh` y del CI) falla si una carpeta de `supabase/functions/` no está declarada.
+
+Al conectar la integración por primera vez, Cristian confirma además en el panel que **despliega las Edge Functions** del directorio `supabase`; si no lo hiciera, se siguen desplegando con `supabase functions deploy` a mano hasta resolverlo (lo anota Cristian en este documento). Después de cada promoción se verifica también la versión de las funciones: en el panel del proyecto (Edge Functions, fecha y versión de cada una) o con `supabase functions list --project-ref <ref>`; las 10 tienen que estar y con fecha posterior a la promoción.
+
+`supabase/config.toml` es también lo que lee la integración en cada deploy: si la CLI no lo acepta, el deploy falla antes de aplicar nada. Por eso `scripts/test-pipeline-despliegue.sh` corre `supabase db push --dry-run` contra una base inexistente y exige que el error sea de conexión y no de configuración.
 
 ## Migraciones destructivas
 
