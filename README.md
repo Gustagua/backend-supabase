@@ -47,6 +47,10 @@ Los errores de las Edge Functions van a **Sentry** y las corridas de los cron qu
 
 Los hoteles y las asignaciones de piletero entran en el registro de cambios (`pileteria.sync_changes`) y los teléfonos lo leen paginado con un cursor del servidor (`pileteria.get_catalog_changes`); un cursor más viejo que la retención responde «bajá todo». Contrato, cursor y retención: [`docs/sync-catalogos.md`](./docs/sync-catalogos.md).
 
+## Visitas: `registrar_ingreso`
+
+La entrada y la salida de un hotel se registran con la RPC `pileteria.registrar_ingreso` (idempotente por `(visita_id, tipo)`, con `entrada_pendiente` reintentable y validación del hotel asignado). El insert directo en `pileteria.ingresos` sigue para las apps viejas. Contrato y códigos: [`docs/registrar-ingreso.md`](./docs/registrar-ingreso.md).
+
 ## Despliegue
 
 El backend se despliega con la **integración Git de Supabase** desde las ramas `staging` y `production` (cada una a su proyecto); `develop` solo se revisa. Un commit se promueve con `scripts/promover.sh` (deja el tag `promover/<ambiente>@<fecha>`), el historial remoto se compara con el del repo con `scripts/verificar-migraciones-remotas.sh`, y el CI frena las migraciones nuevas que borran datos sin marca (`scripts/migraciones-destructivas.sh`). Runbook, pasos de Cristian y convención de migraciones destructivas: [`docs/deploy.md`](./docs/deploy.md).
