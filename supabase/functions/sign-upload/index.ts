@@ -5,6 +5,11 @@ import { createUploadSigners, loadRuntimeConfig } from './infra/config.ts';
 import { logError, logInfo } from './infra/logger.ts';
 import { checkHourlyRateLimit } from './infra/rate_limit.ts';
 import { reportError } from '../_shared/error-reporter.ts';
+import { esPedidoV3 } from './domain/upload_v3.ts';
+import { ejecutarV3 } from './application/sign_upload_v3_http.ts';
+import { createFotosRegistroFromEnv } from './infra/fotos_registro.ts';
+import { loadV3Config } from './infra/config.ts';
+import { createR2ObjectsFromEnv } from './providers/r2_objects.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -78,6 +83,39 @@ Deno.serve(async (req) => {
     });
 
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+
+    // Versión 3 (acciones subir, confirmar y descartar): camino aparte; las versiones 1 y 2 siguen por acá sin cambios.
+    if (esPedidoV3(req, body)) {
+      const v3 = loadV3Config();
+      const respuesta = await ejecutarV3(body, {
+        autenticar: () => authenticateRequest(req),
+        crearDeps: (userId) => ({
+          userId,
+          registro: createFotosRegistroFromEnv(),
+          storage: createR2ObjectsFromEnv(),
+          publicBase: v3.publicBase,
+          limitePorHora: v3.maxFirmasPorHora,
+        }),
+        reportar: (error) => reportError(error, { function: 'sign-upload', req }),
+      });
+      logInfo('sign-upload v3 response', {
+        event: 'sign_upload_v3_response',
+        accion: typeof body.accion === 'string' ? body.accion : null,
+        status: respuesta.status,
+        codigo: (respuesta.body as { codigo?: string }).codigo ?? null,
+        duration_ms: Date.now() - startedAt,
+      });
+      return new Response(JSON.stringify(respuesta.body), {
+        status: respuesta.status,
+        headers: {
+          ...corsHeaders,
+          'Access-Control-Expose-Headers': 'Retry-After',
+          'Content-Type': 'application/json',
+          ...respuesta.headers,
+        },
+      });
+    }
+
     const uploadRequest = normalizeRequest(req, body);
     const user = await authenticateRequest(req);
     const runtime = loadRuntimeConfig();

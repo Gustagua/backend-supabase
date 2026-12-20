@@ -28,6 +28,9 @@ supabase/functions/
 ├── check-overdue-tasks/          # Worker cron tareas atrasadas
 │   └── index.ts
 │
+├── sign-upload/                  # Firma de subidas de fotos a R2 (v1, v2 y v3: docs/sign-upload-v3.md)
+│   └── index.ts, application/, domain/, infra/, providers/
+│
 ├── create-worker/                # Alta de trabajadores (solo admin)
 │   └── index.ts, handler.ts, validate.ts
 │
