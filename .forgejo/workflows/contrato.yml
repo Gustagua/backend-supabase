@@ -134,6 +134,9 @@ jobs:
           fi
           git checkout -q FETCH_HEAD
           git log -1 --oneline
+          # DIAGNOSTICO TEMPORAL: si llegó acá, el token lee el mobile; se distingue por la duración del job.
+          sleep 120
+          exit 1
 
       - name: Contrato (test/contrato del mobile contra las migraciones del PR)
         if: steps.relevancia.outputs.relevante == 'si'
