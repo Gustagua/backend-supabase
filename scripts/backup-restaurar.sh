@@ -50,6 +50,11 @@ pg_restore --data-only --no-owner --file="$TMP/carga.sql" "$D/datos.dump" || bkp
   echo "SET LOCAL session_replication_role = replica;"
   echo "TRUNCATE $(bkp_tablas "$RESTAURAR_DB_URL" | paste -sd, -) CASCADE;"
   cat "$TMP/carga.sql"
+  # El registro de cambios de catálogos (sync_changes) y su marca de retención llevan ids de transacción del cluster de origen: no se
+  # restauran (ni los de una copia vieja que los traiga). Se vacía el registro y todo cursor anterior a esta restauración (más bajo,
+  # o más alto que el contador del destino) pasa a «bajá todo» una sola vez; los cursores que se entreguen desde ahora siguen bien.
+  echo "TRUNCATE pileteria.sync_changes;"
+  echo "UPDATE pileteria.sync_retencion SET purgado_hasta = pg_snapshot_xmin(pg_current_snapshot()), purgado_en = now();"
   echo "COMMIT;"
 } > "$TMP/restaurar.sql"
 psql "$RESTAURAR_DB_URL" -v ON_ERROR_STOP=1 -q -f "$TMP/restaurar.sql" >/dev/null || bkp_die "falló la carga; la transacción se revirtió (el destino quedó como estaba)"

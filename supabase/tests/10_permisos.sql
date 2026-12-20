@@ -41,7 +41,7 @@
 --       (GRANT UPDATE por columna; activo, email y metadata solo el admin, con update_worker_profile).
 --   H4  audit.reporte_log: cerrado a propósito (sin GRANT SELECT) hasta que una pantalla lo necesite.
 BEGIN;
-SELECT plan(98);
+SELECT plan(99);
 
 -- ───────────────────────────── Fixtures (como postgres) ─────────────────────────────
 INSERT INTO auth.users (id) VALUES
@@ -221,6 +221,8 @@ INSERT INTO matriz (tabla, fx, sel, ins, upd, del, ins_sql) VALUES
   $q$INSERT INTO pileteria.reportes (piscina_id, piletero_id) VALUES (9001, public.current_uid())$q$),
  ('pileteria.sync_changes', 'true', 'NPPPPT', 'NNNNNN', 'NNNNNN', 'NNNNNN',
   $q$INSERT INTO pileteria.sync_changes (tipo_entidad, accion) VALUES ('fx', 'I')$q$),
+ ('pileteria.sync_retencion', 'true', 'NTTTTT', 'NNNNNN', 'NNNNNN', 'NNNNNN',
+  $q$INSERT INTO pileteria.sync_retencion (id) VALUES (false)$q$),
  ('pileteria.tareas', 'id IN (99003, 99004)', 'NPPPPT', 'NNNNNS', 'NNNNNT', 'NNNNNT',
   $q$INSERT INTO pileteria.tareas (nombre) VALUES ('Fx tarea nueva')$q$),
  ('pileteria.tareas_piscina', 'id >= 99000', 'NPPPNT', 'NNNNNS', 'NNNNNT', 'NNNNNT',
@@ -405,6 +407,7 @@ INSERT INTO matriz_funcs VALUES
  ('pileteria.add_product_to_report(bigint,bigint,numeric,text,text,timestamptz,text)', 'D', '011'),
  ('pileteria.calcular_estado_medicion(integer,numeric)', 'I', '111'),
  ('pileteria.can_add_product_to_report(bigint)', 'D', '011'),
+ ('pileteria.get_catalog_changes(text,integer)', 'I', '011'),
  ('pileteria.get_cuenta_ingresos_stats(uuid,timestamptz,timestamptz)', 'D', '011'),
  ('pileteria.get_cuenta_piscinas_stats(uuid,timestamptz,timestamptz)', 'D', '011'),
  ('pileteria.get_cuenta_productos_resumen(uuid,timestamptz,timestamptz)', 'D', '011'),
@@ -417,9 +420,12 @@ INSERT INTO matriz_funcs VALUES
  ('pileteria.imagen_url_permitida(text)', 'D', '001'),
  ('pileteria.imagen_url_valida(text)', 'D', '011'),
  ('pileteria.log_reporte_change()', 'D', '001'),
+ ('pileteria.purgar_sync_changes(interval)', 'I', '001'),
  ('pileteria.stats_autorizar(uuid)', 'D', '001'),
  ('pileteria.submit_reporte(integer,text,text,text,timestamptz,json,json,json,json)', 'D', '011'),
  ('pileteria.track_catalog_change()', 'D', '001'),
+ ('pileteria.track_cuenta_change()', 'D', '001'),
+ ('pileteria.track_user_cuenta_change()', 'D', '001'),
  ('pileteria.trg_update_ultima_ejecucion()', 'I', '111'),
  ('pileteria.trigger_calcular_estado_medicion()', 'I', '111'),
  ('pileteria.validate_ingreso_pair()', 'I', '111'),
