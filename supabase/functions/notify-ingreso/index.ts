@@ -17,6 +17,7 @@ import { createClient, SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { NotificationPayload } from '../_shared/notification-types.ts';
 import { createAndSendNotification } from '../_shared/notify-service.ts';
 import { requireServerCaller } from '../_shared/auth.ts';
+import { reportError, reportMessage } from '../_shared/error-reporter.ts';
 
 // ============================================================================
 // TYPES
@@ -481,6 +482,10 @@ Deno.serve(async (req: Request) => {
 
     if (result.errors.length > 0) {
       console.warn('Errors:', result.errors);
+      await reportMessage(
+        `notify-ingreso terminó con ${result.errors.length} error(es): ${result.errors.slice(0, 3).join(' | ')}`,
+        { function: 'notify-ingreso', req, extra: { errors: result.errors.length } },
+      );
     }
 
     return new Response(
@@ -492,6 +497,7 @@ Deno.serve(async (req: Request) => {
     );
   } catch (error) {
     console.error('Handler error:', error);
+    await reportError(error, { function: 'notify-ingreso', req });
     return new Response(
       JSON.stringify({
         success: false,

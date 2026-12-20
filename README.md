@@ -39,6 +39,10 @@ docker compose -p mi-agente -f compose.dev.yml down -v     # tirar la base
 
 La base se copia **fuera de Supabase** (volcado de datos cifrado a un bucket de R2 aparte, 4 semanales y 3 mensuales) con `scripts/backup.sh`, y se restaura con `scripts/backup-restaurar.sh`. El runbook (qué entra y qué no, secretos, cómo correrlo y cómo reconstruir la base) está en [`docs/backups.md`](./docs/backups.md); `bin/check.sh` prueba una copia real y su restauración con conteos iguales.
 
+## Observabilidad
+
+Los errores de las Edge Functions van a **Sentry** y las corridas de los cron quedan en `ops.cron_runs`: ver [`docs/observabilidad.md`](./docs/observabilidad.md).
+
 ## Despliegue
 
 El backend se despliega con la **integración Git de Supabase** desde las ramas `staging` y `production` (cada una a su proyecto); `develop` solo se revisa. Un commit se promueve con `scripts/promover.sh` (deja el tag `promover/<ambiente>@<fecha>`), el historial remoto se compara con el del repo con `scripts/verificar-migraciones-remotas.sh`, y el CI frena las migraciones nuevas que borran datos sin marca (`scripts/migraciones-destructivas.sh`). Runbook, pasos de Cristian y convención de migraciones destructivas: [`docs/deploy.md`](./docs/deploy.md).

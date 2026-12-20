@@ -4,6 +4,7 @@ import { authenticateRequest } from './infra/auth.ts';
 import { createUploadSigners, loadRuntimeConfig } from './infra/config.ts';
 import { logError, logInfo } from './infra/logger.ts';
 import { checkHourlyRateLimit } from './infra/rate_limit.ts';
+import { reportError } from '../_shared/error-reporter.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -133,6 +134,7 @@ Deno.serve(async (req) => {
       error: message,
       duration_ms: Date.now() - startedAt,
     });
+    if (status >= 500) await reportError(error, { function: 'sign-upload', req });
 
     return jsonError(message, status, code);
   }

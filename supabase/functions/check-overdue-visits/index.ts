@@ -18,6 +18,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient, SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { sendFromTemplate } from '../_shared/notify-service.ts';
 import { requireServerCaller } from '../_shared/auth.ts';
+import { reportError, reportMessage } from '../_shared/error-reporter.ts';
 
 // ============================================================================
 // TYPES
@@ -228,6 +229,11 @@ Deno.serve(async (req: Request) => {
 
     if (result.errors.length > 0) {
       console.warn('Errors:', result.errors);
+      // Corrida con errores parciales: alerta en Sentry (G-19).
+      await reportMessage(
+        `check-overdue-visits terminó con ${result.errors.length} error(es): ${result.errors.slice(0, 3).join(' | ')}`,
+        { function: 'check-overdue-visits', req, extra: { visits_found: result.visits_found, errors: result.errors.length } },
+      );
     }
 
     return new Response(
@@ -239,6 +245,7 @@ Deno.serve(async (req: Request) => {
     );
   } catch (error) {
     console.error('Worker error:', error);
+    await reportError(error, { function: 'check-overdue-visits', req });
     return new Response(
       JSON.stringify({
         success: false,

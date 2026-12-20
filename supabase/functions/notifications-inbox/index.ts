@@ -16,6 +16,7 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { reportError } from "../_shared/error-reporter.ts";
 
 // ============================================================================
 // TYPES
@@ -323,6 +324,7 @@ Deno.serve(async (req: Request) => {
     
   } catch (error) {
     console.error("Handler error:", error);
+    await reportError(error, { function: 'notifications-inbox', req });
     return errorResponse(
       error instanceof Error ? error.message : "Internal error",
       500
