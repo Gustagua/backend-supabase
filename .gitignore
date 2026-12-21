@@ -12,3 +12,4 @@ scripts/migration/logs/
 scripts/migration/.migration_recovery/
 __pycache__/
 *.rar
+r2-salida/

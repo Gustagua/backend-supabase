@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# Pruebas de los scripts de medición de R2 (scripts/r2/, README ahí): análisis del inventario, cruce de huérfanos, `inventario.sh` y
+# `consultas.sh` (con un rclone y un psql falsos, sin red ni credenciales) y las consultas SQL contra la base de $PG* (la del check).
+# Todo es de solo lectura: las consultas corren en una transacción READ ONLY sobre datos sintéticos que se deshacen (ROLLBACK).
+set -uo pipefail
+export LC_ALL=C
+cd "$(dirname "$0")/.."
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+fallos=0
+n=0
+ok() { n=$((n + 1)); echo "ok $n - $1"; }
+mal() { n=$((n + 1)); fallos=$((fallos + 1)); echo "not ok $n - $1"; [ -z "${2:-}" ] || echo "$2" | sed 's/^/#   /'; }
+# tiene "<texto>" "<descripción>" : la salida actual ($SAL) contiene la línea o el fragmento
+tiene() { if printf '%s\n' "$SAL" | grep -qF -- "$1"; then ok "$2"; else mal "$2 (falta «$1»)" "$SAL"; fi; }
+no_tiene() { if printf '%s\n' "$SAL" | grep -qF -- "$1"; then mal "$2 (no debería estar «$1»)" "$SAL"; else ok "$2"; fi; }
+
+# ---------------------------------------------------------------- análisis del inventario
+INV="$T/inv.csv"
+cat > "$INV" <<'EOF'
+aaaaaaaa-0000-0000-0000-000000000001/rep1/1700_a_0.jpg;3145728;2026-10-05 10:00:00
+aaaaaaaa-0000-0000-0000-000000000001/rep1/1700_a_1.JPG;6291456;2026-10-20 11:00:00
+bbbbbbbb-0000-0000-0000-000000000002/rep2/1700_b_0.jpg;2097152;2026-11-02 09:00:00
+bbbbbbbb-0000-0000-0000-000000000002/rep2/1700_b_1.png;1048576;2026-11-15 09:00:00
+bbbbbbbb-0000-0000-0000-000000000002/rep3/sin_extension;1048576;2026-11-16 10:00:00
+legacy/foto.jpg;524288;2026-10-30 08:00:00
+linea de basura sin formato
+EOF
+SAL="$(SALIDA="$T/out1" bash scripts/r2/analizar-inventario.sh "$INV" 2>&1)"; cod=$?
+[ "$cod" = 0 ] && ok "analizar-inventario.sh sale con 0" || mal "analizar-inventario.sh salió $cod" "$SAL"
+tiene "objetos: 6" "cuenta los objetos válidos"
+tiene "tamano_total: 13.50 MB (14155776 bytes)" "tamaño total"
+tiene "tamano_mediana: 1048576 bytes" "mediana"
+tiene "tamano_p90: 6291456 bytes" "p90"
+tiene "tamano_maximo: 6291456 bytes" "máximo"
+tiene "líneas ignoradas (formato inesperado): 1" "cuenta las líneas con formato inesperado"
+tiene "2026-10 objetos=3 MB=9.5" "MB del mes 2026-10"
+tiene "2026-11 objetos=3 MB=4.0" "MB del mes 2026-11"
+tiene "jpg objetos=4 MB=11.5" "tipo jpg (la extensión va en minúsculas)"
+tiene "png objetos=1 MB=1.0" "tipo png"
+tiene "(sin extension) objetos=1 MB=1.0" "objetos sin extensión"
+tiene "2026-10 jpg objetos=3 MB=9.5" "histograma por mes y tipo"
+tiene "cantidad=1 MB=6.0" "objetos de más de 5 MB"
+if [ "$(cat "$T/out1/objetos-mayores-5mb.txt")" = "aaaaaaaa-0000-0000-0000-000000000001/rep1/1700_a_1.JPG;6291456" ]; then ok "lista los objetos grandes en el archivo de salida"; else mal "lista de objetos grandes distinta" "$(cat "$T/out1/objetos-mayores-5mb.txt")"; fi
+tiene "9.0 MB objetos=2 aaaaaaaa" "top de usuarios, con el id recortado a 8 caracteres"
+no_tiene "aaaaaaaa-0000" "el top de usuarios no muestra el id entero por defecto"
+SAL="$(R2_IDS_COMPLETOS=1 SALIDA="$T/out1" bash scripts/r2/analizar-inventario.sh "$INV" 2>&1)"
+tiene "aaaaaaaa-0000-0000-0000-000000000001" "R2_IDS_COMPLETOS=1 muestra el id entero"
+: > "$T/vacio.csv"
+SAL="$(SALIDA="$T/out1" bash scripts/r2/analizar-inventario.sh "$T/vacio.csv" 2>&1)"; cod=$?
+[ "$cod" = 0 ] && tiene "objetos: 0" "un inventario vacío no rompe" || mal "inventario vacío: salió $cod" "$SAL"
+SAL="$(SALIDA="$T/out1" bash scripts/r2/analizar-inventario.sh "$T/no-existe.csv" 2>&1)"; cod=$?
+[ "$cod" = 2 ] && ok "un inventario que no existe sale con 2" || mal "inventario inexistente: salió $cod" "$SAL"
+
+# ---------------------------------------------------------------- cruce de huérfanos
+INV2="$T/inv2.csv"
+cat > "$INV2" <<'EOF'
+u1/r1/k1.jpg;1000;2026-10-01 10:00:00
+u1/r1/k2.jpg;2000;2026-10-01 10:00:00
+u1/r2/huerfano.jpg;4000;2026-10-02 10:00:00
+u1/r2/reciente.jpg;5000;2026-12-20 10:00:00
+u1/r3/vuelo.jpg;6000;2026-10-03 10:00:00
+u1/r3/subida_vinculada.jpg;7000;2026-10-03 10:00:00
+legacy/viejo.jpg;8000;2026-10-04 10:00:00
+_papelera/u1/p.jpg;9000;2026-10-05 10:00:00
+EOF
+CL="$T/claves.txt"
+cat > "$CL" <<'EOF'
+imagen;vinculada;activa;cdn.test;clave;u1/r1/k1.jpg
+imagen;vinculada;archivada;cdn.test;clave;u1/r1/k2.jpg
+imagen;vinculada;activa;cdn.test;clave;u1/r9/falta.jpg
+imagen;pendiente;activa;cdn.test;clave;u1/r8/pendiente.jpg
+imagen;vinculada;activa;media.gustagua.com;url;legacy/viejo.jpg
+imagen;vinculada;activa;media.gustagua.com;url;legacy/perdida.jpg
+imagen;vinculada;activa;viejo.example.com;url;otra/ruta.jpg
+subida;firmada;;cdn.test;clave;u1/r3/vuelo.jpg
+subida;vinculada;;cdn.test;clave;u1/r3/subida_vinculada.jpg
+EOF
+SAL="$(R2_HOSTS=media.gustagua.com R2_AHORA='2026-12-21 12:00:00' SALIDA="$T/out2" bash scripts/r2/reconciliar.sh "$INV2" "$CL" 2>&1)"; cod=$?
+[ "$cod" = 0 ] && ok "reconciliar.sh sale con 0" || mal "reconciliar.sh salió $cod" "$SAL"
+tiene "objetos_en_r2: 7 (0.0 MB)  [fuera del cruce, prefijos ignorados: 1 objetos, 0.0 MB]" "ignora lo que está en _papelera/"
+tiene "filas_en_la_base (reporte_imagenes): 7  [pendientes o descartadas, sin objeto por diseño: 1; archivadas: 1]" "cuenta filas, pendientes y archivadas"
+tiene "total: 3 (0.0 MB)" "objetos sin fila: 3"
+tiene "en_vuelo (subida registrada, sin vincular): 1" "separa lo que está en vuelo"
+tiene "recientes (menos de 7 dias, pueden estar en vuelo): 1" "separa lo reciente"
+tiene "huerfanos_candidatos (el resto): 1" "un solo candidato a huérfano"
+tiene "filas_que_deberian_estar_en_R2: 4" "filas que deberían estar en R2 (con R2_HOSTS)"
+tiene "filas_sin_objeto: 2" "filas sin objeto"
+tiene "viejo.example.com: 1" "lista el host de otras URLs (Q10)"
+no_tiene "AVISO: R2_HOSTS" "sin aviso cuando R2_HOSTS está definido"
+H="$T/out2"
+[ "$(cut -d';' -f1 "$H/huerfanos-candidatos.txt")" = "u1/r2/huerfano.jpg" ] && ok "huerfanos-candidatos.txt tiene solo el huérfano" || mal "huerfanos-candidatos.txt" "$(cat "$H/huerfanos-candidatos.txt")"
+[ "$(sort "$H/filas-sin-objeto.txt" | tr '\n' ' ')" = "legacy/perdida.jpg u1/r9/falta.jpg " ] && ok "filas-sin-objeto.txt lista las dos filas sin objeto" || mal "filas-sin-objeto.txt" "$(cat "$H/filas-sin-objeto.txt")"
+[ "$(wc -l < "$H/en-r2-sin-fila.txt" | tr -d ' ')" = 3 ] && ok "en-r2-sin-fila.txt tiene los 3 objetos sin fila" || mal "en-r2-sin-fila.txt" "$(cat "$H/en-r2-sin-fila.txt")"
+# El borrado no existe en estos scripts: ningún comando de escritura de rclone ni de borrado.
+SAL="$(R2_AHORA='2026-12-21 12:00:00' SALIDA="$T/out2" bash scripts/r2/reconciliar.sh "$INV2" "$CL" 2>&1)"
+tiene "AVISO: R2_HOSTS sin definir" "sin R2_HOSTS avisa y no cuenta las URLs de otros hosts como sin objeto"
+tiene "filas_que_deberian_estar_en_R2: 2" "sin R2_HOSTS solo cruza las filas con clave"
+tiene "media.gustagua.com: 2" "sin R2_HOSTS lista también el host de R2"
+# Formato de un export del SQL Editor (encabezado y comillas) y prefijo de la URL pública.
+{ echo linea; sed 's/^\(.*\)$/"\1"/' "$CL"; } > "$T/claves-csv.txt"
+SAL="$(R2_HOSTS=media.gustagua.com R2_AHORA='2026-12-21 12:00:00' SALIDA="$T/out3" bash scripts/r2/reconciliar.sh "$INV2" "$T/claves-csv.txt" 2>&1)"
+tiene "filas_sin_objeto: 2" "acepta el CSV exportado del SQL Editor (encabezado y comillas)"
+sed 's#;url;legacy/#;url;media/legacy/#' "$CL" > "$T/claves-pref.txt"
+SAL="$(R2_HOSTS=media.gustagua.com R2_PREFIJO_URL=media R2_AHORA='2026-12-21 12:00:00' SALIDA="$T/out3" bash scripts/r2/reconciliar.sh "$INV2" "$T/claves-pref.txt" 2>&1)"
+tiene "filas_sin_objeto: 2" "R2_PREFIJO_URL saca el prefijo de la ruta de la URL"
+# Una base sin claves: todo lo viejo es candidato; y las listas de una corrida anterior no sobreviven.
+: > "$T/claves-vacio.txt"
+SAL="$(R2_AHORA='2026-12-21 12:00:00' SALIDA="$T/out2" bash scripts/r2/reconciliar.sh "$INV2" "$T/claves-vacio.txt" 2>&1)"
+tiene "huerfanos_candidatos (el resto): 6" "con el archivo de claves vacío no se rompe y todo lo viejo es candidato"
+[ ! -s "$T/out2/filas-sin-objeto.txt" ] && ok "las listas de una corrida anterior no sobreviven" || mal "filas-sin-objeto.txt quedó de la corrida anterior" "$(cat "$T/out2/filas-sin-objeto.txt")"
+
+# ---------------------------------------------------------------- inventario.sh con un rclone falso
+mkdir -p "$T/bin"
+cat > "$T/bin/rclone" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$T/rclone.log"
+case "\$1" in
+  size) echo "Total objects: 6 (6)"; echo "Total size: 13.5 MiB" ;;
+  lsf) cat "$INV" ;;
+  *) echo "comando no permitido: \$1" >&2; exit 9 ;;
+esac
+EOF
+chmod +x "$T/bin/rclone"
+SAL="$(PATH="$T/bin:$PATH" R2_BUCKET=bucket-falso SALIDA="$T/out4" bash scripts/r2/inventario.sh 2>&1)"; cod=$?
+[ "$cod" = 0 ] && ok "inventario.sh sale con 0 (rclone falso)" || mal "inventario.sh salió $cod" "$SAL"
+tiene "tamano_total: 13.50 MB" "inventario.sh muestra el análisis"
+[ -s "$T/out4/resumen-inventario.txt" ] && ok "inventario.sh guarda el resumen" || mal "falta resumen-inventario.txt"
+if grep -qvE '^(size|lsf) ' "$T/rclone.log"; then mal "inventario.sh llamó a rclone con algo que no es size ni lsf" "$(cat "$T/rclone.log")"; else ok "inventario.sh usa solo «rclone size» y «rclone lsf»"; fi
+SAL="$(PATH="$T/bin:$PATH" SALIDA="$T/out4" bash scripts/r2/inventario.sh 2>&1)"; cod=$?
+[ "$cod" != 0 ] && ok "inventario.sh exige R2_BUCKET" || mal "inventario.sh sin R2_BUCKET no falló" "$SAL"
+# Guardas estáticas: ningún script de scripts/r2 puede escribir en el bucket ni llevar un secreto.
+if grep -nE 'rclone +(copy|copyto|sync|move|moveto|delete|deletefile|purge|rmdirs|rmdir|mkdir|rcat|mount|touch|cleanup|settier|bisync|serve)' scripts/r2/*.sh; then mal "un script de scripts/r2 llama a un comando de rclone que escribe"; else ok "ningún script de scripts/r2 llama a un comando de rclone que escriba"; fi
+if grep -rniE 'secret_access_key *=|access_key_id *=|service_role *=|eyJ[A-Za-z0-9_-]{20,}|postgres(ql)?://[^ ]*:[^ @]+@' scripts/r2/; then mal "scripts/r2 parece llevar un secreto"; else ok "scripts/r2 no lleva secretos"; fi
+if grep -hvE '^\s*--' scripts/r2/sql/*.sql | tr 'A-Z' 'a-z' | grep -E '\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|vacuum|call|execute)\b'; then mal "una consulta de scripts/r2/sql no es de solo lectura"; else ok "las consultas de scripts/r2/sql son de solo lectura (sin DML ni DDL)"; fi
+
+# ---------------------------------------------------------------- consultas.sh y reconciliar.sh con un psql falso (no se imprime la URL)
+URL_FALSA='postgresql://usuario:clave-secreta@host.invalido:5432/postgres'
+cat > "$T/bin/psql" <<EOF
+#!/usr/bin/env bash
+{ echo "ARGS: \$*"; echo "PGOPTIONS: \${PGOPTIONS:-}"; echo "PGDATABASE: \${PGDATABASE:-}"; } >> "$T/psql.log"
+echo "(consulta simulada)"
+EOF
+chmod +x "$T/bin/psql"
+SAL="$(PATH="$T/bin:$PATH" R2_DB_URL="$URL_FALSA" SALIDA="$T/out5" bash scripts/r2/consultas.sh 2>&1)"; cod=$?
+[ "$cod" = 0 ] && ok "consultas.sh sale con 0 (psql falso)" || mal "consultas.sh salió $cod" "$SAL"
+tiene "== 01 fotos por mes: Fotos por mes" "consultas.sh titula cada consulta"
+tiene "== 12 estado de las fotos" "consultas.sh corre hasta la consulta 12"
+no_tiene "90 claves db" "consultas.sh no corre la exportación de claves"
+if grep -q '^PGOPTIONS: .*default_transaction_read_only=on' "$T/psql.log"; then ok "consultas.sh abre la sesión en solo lectura"; else mal "consultas.sh no fuerza default_transaction_read_only" "$(cat "$T/psql.log")"; fi
+if printf '%s' "$SAL" | grep -q 'clave-secreta'; then mal "la cadena de conexión apareció en la salida"; else ok "la cadena de conexión no se imprime"; fi
+SAL="$(PATH="$T/bin:$PATH" bash scripts/r2/consultas.sh 2>&1)"; cod=$?
+[ "$cod" != 0 ] && ok "consultas.sh exige R2_DB_URL" || mal "consultas.sh sin R2_DB_URL no falló" "$SAL"
+: > "$T/psql.log"
+PATH="$T/bin:$PATH" R2_DB_URL="$URL_FALSA" R2_AHORA='2026-12-21 12:00:00' SALIDA="$T/out6" bash scripts/r2/reconciliar.sh "$INV2" > "$T/rec.out" 2>&1
+if grep -q '^PGOPTIONS: .*default_transaction_read_only=on' "$T/psql.log" && ! grep -q 'clave-secreta' "$T/rec.out"; then ok "reconciliar.sh consulta la base en solo lectura y sin imprimir la URL"; else mal "reconciliar.sh: sesión no de solo lectura o URL impresa" "$(cat "$T/psql.log")"; fi
+
+# ---------------------------------------------------------------- consultas SQL contra la base del check (datos sintéticos, ROLLBACK)
+if ! command -v psql >/dev/null 2>&1 || ! psql -X -qAt -c 'select 1' >/dev/null 2>&1; then
+  echo "# sin base alcanzable: se omiten las pruebas de las consultas SQL"
+else
+  U1='00000000-0000-0000-0000-0000000098f1'
+  Q="$T/q.sql"
+  {
+    cat <<'SQL'
+\set ON_ERROR_STOP on
+BEGIN;
+INSERT INTO auth.users (id) VALUES ('00000000-0000-0000-0000-0000000098f1');
+INSERT INTO worker.profiles (id, nombre) VALUES ('00000000-0000-0000-0000-0000000098f1', 'PileteroR2');
+INSERT INTO clients.cuentas (id, nombre) VALUES ('10000000-0000-0000-0000-0000000098f1', 'Cuenta R2');
+INSERT INTO pileteria.piscinas (id, cuenta_id, nombre) OVERRIDING SYSTEM VALUE VALUES
+  (9801, '10000000-0000-0000-0000-0000000098f1', 'Pisc 9801'), (9802, '10000000-0000-0000-0000-0000000098f1', 'Pisc 9802');
+-- r1 y r2: misma semana (lunes 23/03/2020) de la piscina 9801; r3: otra semana en la 9802; r4: reciente (para «últimos 30 días»).
+INSERT INTO pileteria.reportes (id, piscina_id, piletero_id, estado, observaciones, realizado_en, created_at) OVERRIDING SYSTEM VALUE VALUES
+  (8801, 9801, '00000000-0000-0000-0000-0000000098f1', 'bueno', NULL, '2020-03-23 12:00-03', '2020-03-23 13:00-03'),
+  (8802, 9801, '00000000-0000-0000-0000-0000000098f1', 'malo',  'x',  '2020-03-25 12:00-03', '2020-03-25 13:00-03'),
+  (8803, 9802, '00000000-0000-0000-0000-0000000098f1', 'bueno', NULL, '2020-03-30 10:00-03', '2020-04-01 10:00-03'),
+  (8804, 9802, '00000000-0000-0000-0000-0000000098f1', 'bueno', NULL, now() - interval '2 days', now() - interval '2 days' + interval '3 hours');
+INSERT INTO pileteria.reporte_imagenes (id, reporte_id, url, created_at) OVERRIDING SYSTEM VALUE VALUES
+  (7801, 8801, 'https://media.test/a/1.jpg', '2026-10-15 12:00-03'),
+  (7802, 8801, 'https://media.test/a/2.jpg', '2026-10-15 12:00-03'),
+  (7803, 8802, 'https://old.test/z.jpg',     '2026-11-30 22:00-03');
+INSERT INTO pileteria.reporte_imagenes (id, reporte_id, url, clave, created_at) OVERRIDING SYSTEM VALUE VALUES
+  (7805, 8803, 'https://media.test/u1/rl/1_b.jpg', 'u1/rl/1_b.jpg', '2026-11-30 22:00-03');
+INSERT INTO pileteria.reporte_imagenes (id, reporte_id, url, estado_foto, foto_id, created_at) OVERRIDING SYSTEM VALUE VALUES
+  (7804, 8803, NULL, 'pendiente', '00000000-0000-4000-8000-0000000098f4', '2026-11-30 22:00-03');
+INSERT INTO pileteria.fotos_subidas (piletero_id, foto_id, reporte_local_id, clave, url, tipo, bytes_declarados, estado) VALUES
+  ('00000000-0000-0000-0000-0000000098f1', '00000000-0000-4000-8000-0000000098f9', 'rl', 'u1/rl/1_a.jpg', 'https://media.test/u1/rl/1_a.jpg', 'image/jpeg', 1000, 'firmada');
+SET TRANSACTION READ ONLY;
+SQL
+    for f in scripts/r2/sql/*.sql; do echo "\\echo @@$(basename "$f" .sql | cut -d_ -f1)"; echo "\\i $f"; done
+    echo 'ROLLBACK;'
+  } > "$Q"
+  OUT="$T/q.out"
+  if psql -X -qAt -v ON_ERROR_STOP=1 -f "$Q" > "$OUT" 2> "$T/q.err"; then ok "las 13 consultas corren en una transacción de solo lectura"; else mal "las consultas fallaron" "$(cat "$T/q.err")"; fi
+  sec() { awk -v m="@@$1" '$0 == m { f = 1; next } /^@@/ { f = 0 } f' "$OUT"; }
+  # igual "<sección>" "<esperado, líneas separadas por \n>" "<descripción>"
+  igual() { local real; real="$(sec "$1")"; if [ "$real" = "$(printf '%b' "$2")" ]; then ok "$3"; else mal "$3" "esperado: $(printf '%b' "$2")"$'\n'"real: $real"; fi; }
+  igual 01 '2026-10|2\n2026-11|3' "01: fotos por mes (con el mes en hora de Argentina)"
+  igual 02 '1|1\n2|2' "02: fotos por reporte"
+  igual 03 'resumen||2|2.5|2.5|2.9|3\ntop|9801|||||3\ntop|9802|||||2' "03: fotos por piscina (resumen y top)"
+  igual 04 '4|4|1.00' "04: reportes por día y piletero"
+  igual 05 '1' "05: pileteros activos en 30 días"
+  igual 06 'media.test|3|1\n(sin url)|1|0\nold.test|1|0' "06: host de las URLs"
+  igual 07 'bueno|3|4\nmalo|1|1' "07: estado de los reportes con fotos"
+  igual 08 '2|1.33' "08: piscinas y visitas por semana"
+  igual 09 '5|2' "09: fotos del histórico (más de 90 días y semanas-piscina)"
+  igual 10 'bueno|3\nmalo|1' "10: estado de la piscina por reporte"
+  r11="$(sec 11)"
+  if printf '%s' "$r11" | grep -qE '^02:00:00\|.*\|2 days\|0$'; then ok "11: retraso de sincronización"; else mal "11: retraso de sincronización" "$r11"; fi
+  igual 12 'pendiente|activa|1|0|0|0\nvinculada|activa|4|0|0|0' "12: estado de las fotos"
+  r90="$(sec 90 | sort)"
+  esp90="$(printf '%s\n' 'imagen;vinculada;activa;media.test;clave;u1/rl/1_b.jpg' 'imagen;vinculada;activa;media.test;url;a/1.jpg' 'imagen;vinculada;activa;media.test;url;a/2.jpg' 'imagen;vinculada;activa;old.test;url;z.jpg' 'subida;firmada;;media.test;clave;u1/rl/1_a.jpg')"
+  if [ "$r90" = "$(printf '%s\n' "$esp90" | grep -v '^$' | sort)" ]; then ok "90: claves de la base para el cruce (clave o ruta de la URL; sin las pendientes)"; else mal "90: claves de la base" "esperado: $esp90"$'\n'"real: $r90"; fi
+  # lo que la consulta 90 produce es lo que reconciliar.sh sabe leer
+  sec 90 > "$T/claves-sql.txt"
+  SAL="$(SALIDA="$T/out7" R2_HOSTS=media.test bash scripts/r2/reconciliar.sh "$INV2" "$T/claves-sql.txt" 2>&1)"
+  tiene "filas_en_la_base (reporte_imagenes): 4" "reconciliar.sh lee la salida de la consulta 90"
+  # consultas.sh y reconciliar.sh contra la base real: la cadena de conexión sale de R2_DB_URL
+  URL_REAL="postgresql://${PGUSER:-postgres}:${PGPASSWORD:-postgres}@${PGHOST:-localhost}:${PGPORT:-5432}/${PGDATABASE:-postgres}?sslmode=disable"
+  SAL="$(R2_DB_URL="$URL_REAL" SALIDA="$T/out8" bash scripts/r2/consultas.sh 2>&1)"; cod=$?
+  [ "$cod" = 0 ] && tiene "== 12 estado de las fotos" "consultas.sh corre contra la base con R2_DB_URL" || mal "consultas.sh contra la base salió $cod" "$SAL"
+  SAL="$(R2_DB_URL="$URL_REAL" SALIDA="$T/out8" bash scripts/r2/reconciliar.sh "$INV2" 2>&1)"; cod=$?
+  [ "$cod" = 0 ] && tiene "filas_en_la_base (reporte_imagenes)" "reconciliar.sh consulta la base con R2_DB_URL" || mal "reconciliar.sh contra la base salió $cod" "$SAL"
+fi
+
+echo "1..$n"
+[ "$fallos" = 0 ] || { echo "# $fallos de $n pruebas fallaron"; exit 1; }
+echo "# $n pruebas ok"
