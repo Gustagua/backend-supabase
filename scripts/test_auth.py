@@ -17,7 +17,7 @@ Prerequisites
   pip install httpx psycopg2-binary
 
 The debug user (debug@debug.com / debug) must exist in the local Supabase instance.
-Run scripts/create-debug-user.ps1 if needed.
+Run scripts/create-debug-user.sh if needed.
 
 Usage
 -----
@@ -163,7 +163,7 @@ def sign_in(base_url: str) -> tuple[str, str]:
     if resp.status_code != 200:
         raise TestFailure(
             f"signInWithPassword failed: HTTP {resp.status_code}\n"
-            f"  Hint: run scripts/create-debug-user.ps1\n"
+            f"  Hint: run scripts/create-debug-user.sh\n"
             f"  Body: {resp.text[:200]}"
         )
     data = resp.json()

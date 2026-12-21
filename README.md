@@ -15,7 +15,7 @@ Parte del sistema [Gustagua](https://github.com/Gustagua). La arquitectura, los 
 
 ## La RLS es la autoridad de permisos
 
-Toda tabla expuesta lleva **RLS**: es la única barrera real, porque los clientes hablan directo con la base. La clave `service_role` solo existe del lado servidor (Edge Functions, scripts locales); **nunca va al repo ni a un cliente**. Los scripts de `scripts/migration/` leen sus claves de un `.env` ignorado por git (ver `.env.example`): en el monorepo original ese archivo se había commiteado, y **esa clave debe considerarse comprometida y rotarse**.
+Toda tabla expuesta lleva **RLS**: es la única barrera real, porque los clientes hablan directo con la base. La clave `service_role` solo existe del lado servidor (Edge Functions, scripts locales); **nunca va al repo ni a un cliente**. Los scripts de entorno local no llevan ninguna clave escrita: la sacan de `supabase status` o de variables de entorno. Los scripts de la migración one-shot GM → Gustagua (`scripts/migration/`) ya no están en el árbol: quedaron en el tag `archivo/migracion-gm-gustagua` (ver [`docs/scripts-locales.md`](./docs/scripts-locales.md)); en el monorepo original su `.env` se había commiteado, y **esa clave debe considerarse comprometida y rotarse**.
 
 ## Desarrollo (Docker)
 
@@ -35,6 +35,17 @@ docker compose -p mi-agente -f compose.dev.yml down -v     # tirar la base
 - Las copias de seguridad usan su propia imagen (`dockerfile.backup`, cliente Postgres 17): `docker compose -f compose.dev.yml build backup` una vez, y `… run --rm backup bash scripts/backup-prueba.sh`.
 - CI de PR: `.forgejo/workflows/ci.yml` corre `bin/check.sh` (en modo `CI_SIN_COMPOSE=1`, con la base como servicio del job) en cada PR a `develop`, `staging` y `production`; el status es `ci / check (pull_request)`.
 - Tests de servidor de la sincronización (qué cubre cada uno, cómo el CI falla si uno falla) y el carril de contrato del mobile, que corre en los PR que tocan `submit_reporte` como job **no requerido** (`.forgejo/workflows/contrato.yml`): [`docs/tests-servidor.md`](./docs/tests-servidor.md).
+
+## Scripts de entorno local
+
+Todos en bash (sin PowerShell), para el contenedor `cli` o para un host con la Supabase CLI y `supabase start`; las claves salen de `supabase status`, nunca del repo. Crear el usuario de debug (`debug@debug.com`) en la base del contenedor:
+
+```sh
+docker compose -p mi-agente -f compose.dev.yml run --rm cli bash scripts/db-migrate.sh
+docker compose -p mi-agente -f compose.dev.yml run --rm cli bash scripts/create-debug-user.sh
+```
+
+`reset-supabase.sh` (reset + usuario de debug + seeds + Edge Functions), `send-test-notification.sh`, `create-user.sh` (worker o cliente, local o nube) y `setup-fcm-secrets.sh`: uso y detalles en [`docs/scripts-locales.md`](./docs/scripts-locales.md). `bin/check.sh` los prueba (`scripts/test-scripts-locales.sh`).
 
 ## Copias de seguridad
 

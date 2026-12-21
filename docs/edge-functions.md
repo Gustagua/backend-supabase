@@ -371,7 +371,7 @@ Authorization: Bearer <service_key>
 
 La función de pruebas `test-notifications` se **borró del repo** (G-03): cualquiera con la anon key podía
 mandar notificaciones reales con ella, y `supabase functions deploy` la subía a producción con el resto.
-Para probar el envío en local, usá `scripts/send-test-notification.ps1` (llama a `notify` con la service role).
+Para probar el envío en local, usá `scripts/send-test-notification.sh` (llama a `notify` con la service role de `supabase status`).
 
 ---
 

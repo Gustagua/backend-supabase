@@ -5,10 +5,10 @@
 -- Password: debug
 --
 -- IMPORTANTE: Este script SQL NO crea usuarios en auth.
--- Usar el script PowerShell/bash que invoca la API admin:
+-- Usar el script bash, que crea el usuario (API admin de Auth, o directo en auth.users
+-- si no hay Auth) y después corre este SQL:
 --
---   scripts/create-debug-user.ps1   (Windows)
---   scripts/create-debug-user.sh    (Linux/Mac)
+--   docker compose -f compose.dev.yml run --rm cli bash scripts/create-debug-user.sh
 --
 -- Este SQL solo crea el perfil y roles DESPUÉS de crear el usuario via API.
 -- La asignación de cuentas se hace en test_mediciones.sql (después de crearlas).
@@ -28,7 +28,7 @@ BEGIN
 
   IF debug_user_id IS NULL THEN
     RAISE NOTICE 'Usuario debug@debug.com no encontrado en auth.users.';
-    RAISE NOTICE 'Crear primero con: scripts/create-debug-user.ps1';
+    RAISE NOTICE 'Crear primero con: scripts/create-debug-user.sh';
     RETURN;
   END IF;
 
