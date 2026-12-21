@@ -46,6 +46,13 @@ Las notificaciones push están implementadas usando Firebase Cloud Messaging (FC
 └─────────────────────────────────────────────────────────────┘
 ```
 
+### Un token, un solo usuario (#93)
+
+El token FCM es del teléfono, no de la persona. Al registrar un token (`public.register_push_token`), el servidor lo
+quita de cualquier otro usuario que lo tuviera (`push_token` y `push_tokens` de `notifications.user_preferences`).
+Si en ese teléfono entra otro piletero, el anterior deja de recibir sus avisos aunque haya cerrado sesión sin señal
+y su baja nunca haya llegado. Migración `20261221180000`, test `supabase/tests/9k_token_notificaciones_un_usuario.sql`.
+
 ## Configuración Requerida
 
 ### 1. Firebase Console
