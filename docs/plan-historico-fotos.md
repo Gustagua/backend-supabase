@@ -15,7 +15,7 @@ Devuelve una fila por foto, ordenada por piscina, semana, conservada primero:
 | `imagen_id`, `reporte_id`, `piscina_id` | La foto, su reporte y su piscina. |
 | `semana` | El lunes (hora de Argentina) de la semana de la visita (`realizado_en`). |
 | `accion` | `conservar` o `archivar`. |
-| `motivo` | `reporte_con_hallazgo`, `mas_reciente_de_la_semana`, `otra_foto_conservada_en_la_semana`, `conservada_en_semana_cerrada` o `semana_ya_cerrada`. |
+| `motivo` | `reporte_con_hallazgo`, `mas_reciente_de_la_semana`, `otra_foto_conservada_en_la_semana`, `conservada_en_semana_cerrada`, `semana_ya_cerrada` o `tardia_con_hallazgo`. |
 | `imagen_id_conservada`, `criterio` | La foto que queda en esa piscina y semana, y por qué quedó (`hallazgo` o `mas_reciente`). |
 
 Ejemplo (dry-run, como el job): `SELECT * FROM pileteria.plan_historico_fotos();`
@@ -28,7 +28,7 @@ Una semana entra cuando se cumplen **todas**:
 
 1. **Semana completa de más de 90 días**: el lunes siguiente 00:00 (Argentina) quedó a más de 90 días de `p_ahora` (justo 90 días todavía no).
 2. **Margen de 30 días por sincronización**: ningún reporte de esa piscina y semana llegó al servidor (`reportes.created_at`) en los últimos 30 días. Si alguno sí, la semana entera espera: un reporte hecho sin conexión y subido tarde podría traer la foto con el hallazgo.
-3. **No está cerrada**: si la semana figura en `foto_historico_semana` no se reevalúa. La foto conservada no cambia; solo se proponen para archivar (`semana_ya_cerrada`) las fotos que llegaron después y cuyo reporte pasó el margen de 30 días. Si la semana cerrada no tiene una foto conservada vigente (por ejemplo `imagen_id_conservada` es NULL), no se propone archivar nada de ella. Una semana cerrada sin fotos tardías no aparece.
+3. **No está cerrada**: si la semana figura en `foto_historico_semana` no se reevalúa. La foto conservada no cambia; solo se proponen para archivar (`semana_ya_cerrada`) las fotos que llegaron después, cuyo reporte pasó el margen de 30 días y que no tienen hallazgo. Si el reporte de la foto tardía **tiene hallazgo**, también se conserva (`conservar`, motivo `tardia_con_hallazgo`, `criterio` `hallazgo`, `imagen_id_conservada` = ella misma): la semana queda con dos o más fotos y la que ya estaba conservada no se toca (decisión de Cristian del 21/12/2026, «Foto tardía», #73). Lo mismo vale para una foto de un reporte con hallazgo que se vinculó después de cerrada la semana. Si la semana cerrada no tiene una foto conservada vigente (por ejemplo `imagen_id_conservada` es NULL), no se propone archivar nada de ella. Una semana cerrada sin fotos tardías no aparece.
 
 ## Qué foto se conserva
 
@@ -39,6 +39,8 @@ Una por piscina y semana. Un reporte tiene **hallazgo** si cumple alguna:
 - alguna medición con estado fuera del rango ideal: `warning_bajo`, `warning_alto`, `critico_bajo` o `critico_alto` (el estado que ya calcula el disparador del catálogo al guardar; `ideal` y `sin_rango` no).
 
 Se conserva la foto de un reporte con hallazgo y, si no hay, la más reciente. Entre varias candidatas gana la del reporte con `realizado_en` más nuevo, y a igualdad la de mayor `id`. Las demás de esa semana van a `archivar`.
+
+Excepción en una semana ya cerrada: las fotos tardías de reportes con hallazgo se suman a la conservada (ver arriba), de modo que esa semana puede traer más de una fila `conservar`; el job (#27) solo archiva las filas `archivar`.
 
 ## Tablas de control (las escribe el job de #27)
 

@@ -4,7 +4,7 @@
 -- solo la ejecute el servidor. Fecha del plan: 2027-06-30 15:00 UTC. Semanas (lunes, Argentina): W-1 = 15/03, W1 = 22/03
 -- (completa: su fin, el 29/03 00:00 de Argentina, está a más de 90 días), W2 = 29/03 (incompleta: termina el 05/04).
 BEGIN;
-SELECT plan(51);
+SELECT plan(59);
 
 INSERT INTO auth.users (id) VALUES ('00000000-0000-0000-0000-0000000000f1'), ('00000000-0000-0000-0000-0000000000f2');
 INSERT INTO worker.profiles (id, nombre) VALUES
@@ -64,13 +64,21 @@ FROM (VALUES
   -- P12: semana cerrada sin fotos tardías; P13: semana cerrada sin foto conservada vigente.
   (8710, 9612, 'bueno',   NULL,         '2027-03-23 10:00-03', NULL),
   (8720, 9613, 'bueno',   NULL,         '2027-03-23 10:00-03', NULL),
-  (8721, 9613, 'bueno',   NULL,         '2027-03-24 10:00-03', NULL)
+  (8721, 9613, 'bueno',   NULL,         '2027-03-24 10:00-03', NULL),
+  -- P14 (#73, «se conservan las dos»): semana cerrada con la foto 7901 conservada y fotos tardías: 7902 (muy_malo), 7904
+  -- (observaciones) y 7905 (medición fuera de rango) traen hallazgo; 7903 no; 7906 tiene hallazgo pero su reporte llegó hace 10 días.
+  (8730, 9614, 'bueno',   NULL,         '2027-03-23 10:00-03', NULL),
+  (8731, 9614, 'muy_malo', NULL,        '2027-03-26 10:00-03', '2027-05-01 10:00+00'),
+  (8732, 9614, 'bueno',   NULL,         '2027-03-27 10:00-03', '2027-05-01 10:00+00'),
+  (8733, 9614, 'bueno',   'Agua verde', '2027-03-25 10:00-03', '2027-05-02 10:00+00'),
+  (8734, 9614, 'bueno',   NULL,         '2027-03-24 10:00-03', '2027-05-03 10:00+00'),
+  (8735, 9614, 'muy_malo', NULL,        '2027-03-28 10:00-03', '2027-06-20 10:00+00')
 ) AS v(id, piscina, estado, obs, realizado, creado);
 
 -- Mediciones: ph 7.9 = warning_alto, 7.4 = ideal, NULL = sin_rango (las calcula el disparador del catálogo).
 INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal)
   SELECT v.reporte, t.id, v.valor
-  FROM (VALUES (8630, 7.9::numeric), (8631, 7.4), (8632, NULL), (8640, 7.4), (8641, NULL)) AS v(reporte, valor)
+  FROM (VALUES (8630, 7.9::numeric), (8631, 7.4), (8632, NULL), (8640, 7.4), (8641, NULL), (8734, 7.9)) AS v(reporte, valor)
   CROSS JOIN (SELECT id FROM pileteria.medicion_tipos WHERE codigo = 'ph') t;
 
 -- Fotos (id, reporte). Las de P10 llevan estados especiales abajo.
@@ -85,7 +93,8 @@ FROM (VALUES
   (7660, 8660), (7661, 8661), (7670, 8670), (7680, 8680),
   (7693, 8691), (7694, 8692),
   (7700, 8700), (7701, 8701), (7702, 8702),
-  (7710, 8710), (7720, 8720), (7721, 8721)) AS v(id, reporte);
+  (7710, 8710), (7720, 8720), (7721, 8721),
+  (7901, 8730), (7902, 8731), (7903, 8732), (7904, 8733), (7905, 8734), (7906, 8735)) AS v(id, reporte);
 INSERT INTO pileteria.reporte_imagenes (id, reporte_id, url, estado_archivo, archivada_en) OVERRIDING SYSTEM VALUE VALUES
   (7690, 8690, 'http://sb.test/storage/v1/object/public/reportes/plan/7690.jpg', 'archivada', '2027-04-01 10:00+00');
 INSERT INTO pileteria.reporte_imagenes (id, reporte_id, url, estado_foto) OVERRIDING SYSTEM VALUE VALUES
@@ -94,11 +103,12 @@ INSERT INTO pileteria.reporte_imagenes (id, reporte_id, url, estado_foto, foto_i
   (7692, 8692, NULL, 'pendiente', '00000000-0000-4000-8000-0000000076f2');
 UPDATE pileteria.reporte_imagenes SET estado_archivo = 'recomprimida', bytes_original = 4000000, bytes_actual = 900000 WHERE id = 7694;
 
--- Semanas ya cerradas por el job (#27): P11 con la foto 7700, P12 con la 7710, P13 sin foto conservada.
+-- Semanas ya cerradas por el job (#27): P11 con la foto 7700, P12 con la 7710, P13 sin foto conservada, P14 con la 7901.
 INSERT INTO pileteria.foto_historico_semana (piscina_id, semana, imagen_id_conservada, criterio, procesada_en) VALUES
   (9611, '2027-03-22', 7700, 'hallazgo', '2027-04-10 10:00+00'),
   (9612, '2027-03-22', 7710, 'mas_reciente', '2027-04-10 10:00+00'),
-  (9613, '2027-03-22', NULL, 'mas_reciente', '2027-04-10 10:00+00');
+  (9613, '2027-03-22', NULL, 'mas_reciente', '2027-04-10 10:00+00'),
+  (9614, '2027-03-22', 7901, 'mas_reciente', '2027-04-10 10:00+00');
 
 -- Plan de referencia (como el servidor) y ayudante para leer una fila.
 CREATE TEMP TABLE plan_ref AS SELECT * FROM pileteria.plan_historico_fotos('2027-06-30 15:00:00+00');
@@ -164,14 +174,28 @@ SELECT is(pg_temp.fila(7700), '2027-03-22 conservar conservada_en_semana_cerrada
 SELECT is(pg_temp.fila(7702), NULL, 'P11: la foto tardía cuyo reporte llegó hace menos de 30 días espera');
 SELECT is((SELECT count(*)::int FROM plan_ref WHERE piscina_id = 9612), 0, 'P12: una semana cerrada sin fotos tardías no aparece (no se reevalúa)');
 SELECT is((SELECT count(*)::int FROM plan_ref WHERE piscina_id = 9613), 0, 'P13: sin foto conservada vigente no se propone archivar nada');
+-- #73: una foto tardía de un reporte con hallazgo también se queda («se conservan las dos»).
+SELECT is(pg_temp.fila(7901), '2027-03-22 conservar conservada_en_semana_cerrada 7901 mas_reciente', 'P14: la foto ya conservada no se toca');
+SELECT is(pg_temp.fila(7902), '2027-03-22 conservar tardia_con_hallazgo 7902 hallazgo', 'P14: la tardía de un reporte muy_malo también se conserva (quedan las dos)');
+SELECT is(pg_temp.fila(7904), '2027-03-22 conservar tardia_con_hallazgo 7904 hallazgo', 'P14: hallazgo por observaciones en una tardía: se conserva');
+SELECT is(pg_temp.fila(7905), '2027-03-22 conservar tardia_con_hallazgo 7905 hallazgo', 'P14: hallazgo por medición fuera de rango en una tardía: se conserva');
+SELECT is(pg_temp.fila(7903), '2027-03-22 archivar semana_ya_cerrada 7901 mas_reciente', 'P14: la tardía sin hallazgo se sigue archivando');
+SELECT is(pg_temp.fila(7906), NULL, 'P14: la tardía con hallazgo cuyo reporte llegó hace menos de 30 días espera, como cualquier otra');
+SELECT is((SELECT string_agg(imagen_id::text || ':' || accion, ',' ORDER BY imagen_id) FROM plan_ref WHERE piscina_id = 9614),
+  '7901:conservar,7902:conservar,7903:archivar,7904:conservar,7905:conservar', 'P14: la semana queda con 4 fotos conservadas y 1 archivable');
+SELECT is_empty($$SELECT p.imagen_id FROM plan_ref p JOIN pileteria.reportes r ON r.id = p.reporte_id
+                  WHERE p.accion = 'archivar' AND p.motivo = 'semana_ya_cerrada'
+                    AND (r.estado::text IN ('malo', 'muy_malo') OR btrim(COALESCE(r.observaciones, '')) <> ''
+                         OR EXISTS (SELECT 1 FROM pileteria.reporte_mediciones m WHERE m.reporte_id = r.id AND m.estado IN ('critico_bajo', 'warning_bajo', 'warning_alto', 'critico_alto')))$$,
+  'una tardía con hallazgo nunca se archiva');
 
 -- 6. Estable, de solo lectura, nunca más de una conservada por piscina y semana -----------------------------------------
 SELECT is_empty($$SELECT * FROM pileteria.plan_historico_fotos('2027-06-30 15:00:00+00') EXCEPT SELECT * FROM plan_ref$$,
   'repetir el plan da el mismo resultado (nada nuevo)');
 SELECT is_empty($$SELECT * FROM plan_ref EXCEPT SELECT * FROM pileteria.plan_historico_fotos('2027-06-30 15:00:00+00')$$,
   'repetir el plan da el mismo resultado (nada de menos)');
-SELECT is_empty($$SELECT piscina_id, semana FROM plan_ref WHERE accion = 'conservar' GROUP BY 1, 2 HAVING count(*) > 1$$,
-  'una sola foto conservada por piscina y semana');
+SELECT is_empty($$SELECT piscina_id, semana FROM plan_ref WHERE accion = 'conservar' AND motivo <> 'tardia_con_hallazgo' GROUP BY 1, 2 HAVING count(*) > 1$$,
+  'una sola foto conservada por piscina y semana (salvo las tardías con hallazgo de una semana cerrada, #73)');
 SELECT is_empty($$SELECT piscina_id, semana FROM plan_ref GROUP BY 1, 2 HAVING count(*) FILTER (WHERE accion = 'conservar') = 0$$,
   'nunca se archiva en una semana sin una foto conservada');
 SELECT is_empty($$SELECT imagen_id FROM plan_ref GROUP BY 1 HAVING count(*) > 1$$, 'ninguna foto aparece dos veces');
@@ -187,7 +211,7 @@ SELECT is((SELECT row(imagenes, reportes, semanas, log)::text FROM antes),
               (SELECT md5(string_agg(t::text, '|' ORDER BY t.piscina_id, t.semana)) FROM pileteria.foto_historico_semana t),
               (SELECT count(*) FROM pileteria.foto_historico_log))::text),
   'el plan no cambia ninguna fila (fotos, reportes, semanas ni registro)');
-SELECT is((SELECT count(*)::int FROM plan_ref WHERE accion = 'archivar'), 11, 'total de fotos archivables del escenario');
+SELECT is((SELECT count(*)::int FROM plan_ref WHERE accion = 'archivar'), 12, 'total de fotos archivables del escenario');
 
 -- 7. Quién puede qué -----------------------------------------------------------------------------------------------
 SELECT is(has_function_privilege('service_role', 'pileteria.plan_historico_fotos(timestamptz)', 'EXECUTE'), true, 'service_role ejecuta el plan');
@@ -205,8 +229,8 @@ SELECT throws_ok($$INSERT INTO pileteria.foto_historico_semana (piscina_id, sema
 RESET ROLE;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000f2', true);
-SELECT is((SELECT count(*)::int FROM pileteria.foto_historico_semana) + (SELECT count(*)::int FROM pileteria.foto_historico_log), 4,
-  'un admin lee las tablas de control (3 semanas y 1 registro)');
+SELECT is((SELECT count(*)::int FROM pileteria.foto_historico_semana) + (SELECT count(*)::int FROM pileteria.foto_historico_log), 5,
+  'un admin lee las tablas de control (4 semanas y 1 registro)');
 RESET ROLE;
 SELECT set_config('test.n_plan', (SELECT count(*)::text FROM plan_ref), true);
 SET LOCAL ROLE service_role;
