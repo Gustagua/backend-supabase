@@ -17,23 +17,19 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, SupabaseClient } from "jsr:@supabase/supabase-js@2";
 
-import {
-  NotificationPayload,
-  TemplatePayload,
-  BatchPayload,
-} from "../_shared/notification-types.ts";
-
-import { isValidChannel } from "./channels/index.ts";
 import { createAndSendNotification, sendFromTemplate, sendBatch } from "../_shared/notify-service.ts";
 import { requireServerCaller } from "../_shared/auth.ts";
 import { reportError } from "../_shared/error-reporter.ts";
+import { conCors } from "../_shared/cors.ts";
+import { leerJson, validar } from "../_shared/validation.ts";
+import { loteSchema, notificacionSchema, plantillaSchema } from "./schema.ts";
 
 // ============================================================================
 // CORS
 // ============================================================================
 
+// Sin `Access-Control-Allow-Origin`: lo pone `conCors` según CORS_ALLOWED_ORIGINS (G-30).
 const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
@@ -41,87 +37,46 @@ const corsHeaders = {
 // REQUEST HANDLERS
 // ============================================================================
 
+function respuestaJson(cuerpo: unknown, status: number): Response {
+  return new Response(JSON.stringify(cuerpo), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+function pedidoInvalido(error: string): Response {
+  return respuestaJson({ success: false, error }, 400);
+}
+
 async function handleNotify(supabase: SupabaseClient, body: unknown): Promise<Response> {
-  const payload = body as NotificationPayload;
-  
-  // Validación básica
-  if (!payload.recipient_id || !payload.title || !payload.body) {
-    return new Response(
-      JSON.stringify({ success: false, error: 'Missing required fields: recipient_id, title, body' }),
-      { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    );
-  }
-  
-  // Validar canales si se especifican
-  if (payload.channels) {
-    for (const channel of payload.channels) {
-      if (!isValidChannel(channel)) {
-        return new Response(
-          JSON.stringify({ success: false, error: `Invalid channel: ${channel}` }),
-          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
-    }
-  }
-  
-  const result = await createAndSendNotification(supabase, payload);
-  
-  return new Response(
-    JSON.stringify(result),
-    { 
-      status: result.success ? 200 : 500, 
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
-    }
-  );
+  const valido = validar(notificacionSchema, body);
+  if (!valido.ok) return pedidoInvalido(valido.error);
+
+  const result = await createAndSendNotification(supabase, valido.value);
+  return respuestaJson(result, result.success ? 200 : 500);
 }
 
 async function handleTemplate(supabase: SupabaseClient, body: unknown): Promise<Response> {
-  const payload = body as TemplatePayload;
-  
-  if (!payload.template_code || !payload.recipient_id) {
-    return new Response(
-      JSON.stringify({ success: false, error: 'Missing required fields: template_code, recipient_id' }),
-      { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    );
-  }
-  
-  const result = await sendFromTemplate(supabase, payload);
-  
-  return new Response(
-    JSON.stringify(result),
-    { 
-      status: result.success ? 200 : 500, 
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
-    }
-  );
+  const valido = validar(plantillaSchema, body);
+  if (!valido.ok) return pedidoInvalido(valido.error);
+
+  const result = await sendFromTemplate(supabase, valido.value);
+  return respuestaJson(result, result.success ? 200 : 500);
 }
 
 async function handleBatch(supabase: SupabaseClient, body: unknown): Promise<Response> {
-  const payload = body as BatchPayload;
-  
-  if (!payload.notifications || !Array.isArray(payload.notifications)) {
-    return new Response(
-      JSON.stringify({ success: false, error: 'Missing notifications array' }),
-      { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    );
-  }
-  
-  const result = await sendBatch(supabase, payload);
-  
-  return new Response(
-    JSON.stringify(result),
-    { 
-      status: result.success ? 200 : 207, // 207 Multi-Status if partial
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
-    }
-  );
+  const valido = validar(loteSchema, body);
+  if (!valido.ok) return pedidoInvalido(valido.error);
+
+  const result = await sendBatch(supabase, valido.value);
+  return respuestaJson(result, result.success ? 200 : 207); // 207 Multi-Status si es parcial
 }
 
 // ============================================================================
 // MAIN HANDLER
 // ============================================================================
 
-Deno.serve(async (req: Request) => {
+Deno.serve(conCors(async (req: Request) => {
   // CORS preflight
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -145,15 +100,9 @@ Deno.serve(async (req: Request) => {
   const supabase = createClient(supabaseUrl, serviceKey);
   
   // Parse body
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return new Response(
-      JSON.stringify({ success: false, error: 'Invalid JSON body' }),
-      { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    );
-  }
+  const json = await leerJson(req);
+  if (!json.ok) return pedidoInvalido(json.error);
+  const body = json.value;
   
   // Router basado en path
   const url = new URL(req.url);
@@ -188,4 +137,4 @@ Deno.serve(async (req: Request) => {
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
-});
+}));

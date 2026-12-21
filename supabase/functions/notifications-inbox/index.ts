@@ -17,6 +17,9 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { reportError } from "../_shared/error-reporter.ts";
+import { conCors } from "../_shared/cors.ts";
+import { leerCuerpo, validar } from "../_shared/validation.ts";
+import { listaQuerySchema, marcarLeidasSchema } from "./schema.ts";
 
 // ============================================================================
 // TYPES
@@ -46,8 +49,8 @@ interface InboxResponse {
 // CORS
 // ============================================================================
 
+// Sin `Access-Control-Allow-Origin`: lo pone `conCors` según CORS_ALLOWED_ORIGINS (G-30).
 const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
@@ -85,8 +88,14 @@ async function handleList(req: Request, userId: string): Promise<Response> {
   const supabase = createClient(supabaseUrl, serviceKey);
   
   const url = new URL(req.url);
-  const limit = Math.min(parseInt(url.searchParams.get("limit") || "20"), 100);
-  const offset = parseInt(url.searchParams.get("offset") || "0");
+  const paginacion = validar(listaQuerySchema, {
+    limit: url.searchParams.get("limit") || undefined,
+    offset: url.searchParams.get("offset") || undefined,
+  });
+  if (!paginacion.ok) {
+    return errorResponse(paginacion.error);
+  }
+  const { limit, offset } = paginacion.value;
   const unreadOnly = url.searchParams.get("unread_only") === "true";
   const category = url.searchParams.get("category");
   
@@ -168,18 +177,11 @@ async function handleMarkRead(req: Request, userId: string): Promise<Response> {
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const supabase = createClient(supabaseUrl, serviceKey);
   
-  let body: { id?: number; ids?: number[] };
-  try {
-    body = await req.json();
-  } catch {
-    return errorResponse("Invalid JSON body");
+  const cuerpo = await leerCuerpo(req, marcarLeidasSchema);
+  if (!cuerpo.ok) {
+    return errorResponse(cuerpo.error);
   }
-  
-  const ids = body.ids || (body.id ? [body.id] : []);
-  
-  if (ids.length === 0) {
-    return errorResponse("Missing id or ids");
-  }
+  const { ids } = cuerpo.value;
   
   const { error, count } = await supabase
     .schema("notifications")
@@ -260,7 +262,7 @@ async function handleDelete(notificationId: number, userId: string): Promise<Res
 // MAIN HANDLER
 // ============================================================================
 
-Deno.serve(async (req: Request) => {
+Deno.serve(conCors(async (req: Request) => {
   // CORS
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -330,4 +332,4 @@ Deno.serve(async (req: Request) => {
       500
     );
   }
-});
+}));

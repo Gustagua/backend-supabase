@@ -8,7 +8,8 @@
 // Orden de los chequeos (falla cerrado): método -> JWT válido -> cuerpo -> foto visible por RLS -> objeto nuestro -> firma.
 // Errores: {codigo, mensaje, reintentable}; el cliente clasifica por `codigo` y no por el texto.
 
-import { corsHeaders } from '../_shared/cors.ts';
+import { conCors, corsHeaders } from '../_shared/cors.ts';
+import { leerCuerpo, z } from '../_shared/validation.ts';
 import { AlmacenamientoNoDisponibleError, type LinkFirmado } from './r2_lectura.ts';
 import {
   type ConfigOrigen,
@@ -130,8 +131,15 @@ export function leerId(valor: unknown): number | null {
   return null;
 }
 
+/** Cuerpo del pedido: `{ id }` con el id de la foto (entero positivo, número o texto de dígitos). */
+export const pedidoSchema = z.object({
+  id: z
+    .custom<number | string>((v) => leerId(v) !== null, { message: 'tiene que ser un entero positivo' })
+    .transform((v) => leerId(v) as number),
+});
+
 export function crearHandler(deps: SignReadDeps): (req: Request) => Promise<Response> {
-  return async (req) => {
+  return conCors(async (req) => {
     if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
     try {
       if (req.method !== 'POST') return falla(FALLAS.metodo);
@@ -141,9 +149,10 @@ export function crearHandler(deps: SignReadDeps): (req: Request) => Promise<Resp
       const user = await deps.getUser(authHeader);
       if (!user) return falla(FALLAS.sinSesion);
 
-      const cuerpo = await req.json().catch(() => null);
-      const id = leerId(cuerpo !== null && typeof cuerpo === 'object' ? (cuerpo as { id?: unknown }).id : undefined);
-      if (id === null) return falla(FALLAS.idInvalido);
+      // Cuerpo que no es JSON, que no es un objeto o sin `id` válido: mismo error del contrato (`id_invalido`).
+      const pedido = await leerCuerpo(req, pedidoSchema);
+      if (!pedido.ok) return falla(FALLAS.idInvalido);
+      const id = pedido.value.id;
 
       const lectura = await deps.leerFoto(authHeader, id);
       // Sin fila visible = sin acceso: no se distingue «no existe» de «no es tuya» (no se puede recorrer ids).
@@ -171,5 +180,5 @@ export function crearHandler(deps: SignReadDeps): (req: Request) => Promise<Resp
       await deps.reportar?.(error, req);
       return falla(FALLAS.interno);
     }
-  };
+  });
 }

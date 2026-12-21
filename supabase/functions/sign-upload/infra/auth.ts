@@ -16,7 +16,8 @@ export async function authenticateRequest(req: Request): Promise<AuthenticatedUs
   if (!authHeader.startsWith('Bearer ')) {
     logWarn('sign-upload auth invalid scheme', {
       event: 'sign_upload_auth_invalid_scheme',
-      authorization_prefix: authHeader.slice(0, 12),
+      // Ni un pedazo de la credencial va al log (G-30 / SEC-18): solo el esquema que mandó.
+      authorization_scheme: authHeader.split(' ', 1)[0].slice(0, 16),
     });
     throw new Error('Auth fail');
   }
@@ -54,7 +55,6 @@ export async function authenticateRequest(req: Request): Promise<AuthenticatedUs
     logWarn('sign-upload auth validation failed', {
       event: 'sign_upload_auth_validation_failed',
       error: error?.message ?? null,
-      jwt_prefix: jwt.slice(0, 16),
       has_claim_sub: Boolean(req.headers.get('x-jwt-claim-sub')),
     });
     throw new Error('Auth fail');

@@ -91,3 +91,19 @@ Deno.test('tipo: los nombres del prototipo de Object no cuentan como tipos permi
     assert.equal(codigo(() => construirClave('u', 'r1', FOTO, mal)), 'tipo_no_permitido', mal);
   }
 });
+
+Deno.test('parsearPedidoV3: cuando fallan varios campos informa el primero (foto_id, reporte_local_id, bytes, tipo)', () => {
+  const todoMal = { accion: 'subir', foto_id: 'x', reporte_local_id: '../x', bytes: -1, tipo: '' };
+  const detalle = (c: Record<string, unknown>) => {
+    try {
+      parsearPedidoV3(c);
+    } catch (e) {
+      return (e as ErrorV3).options.detalle;
+    }
+    return undefined;
+  };
+  assert.equal(detalle(todoMal), 'foto_id');
+  assert.equal(detalle({ ...todoMal, foto_id: FOTO }), 'reporte_local_id');
+  assert.equal(detalle({ ...todoMal, foto_id: FOTO, reporte_local_id: 'r1' }), 'bytes');
+  assert.equal(detalle({ ...todoMal, foto_id: FOTO, reporte_local_id: 'r1', bytes: 5 }), 'tipo');
+});

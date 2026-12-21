@@ -1,5 +1,7 @@
 // sign-upload versión 3 (SYNC-12): tipos, errores con código estable y reglas puras (validación y clave del objeto).
 // Contrato: docs-organizacion docs/contrato-sync.md §4. Las versiones 1 y 2 no usan nada de este archivo.
+// La validación del cuerpo es un esquema zod (G-30); los errores siguen siendo los del contrato (`valor_fuera_de_rango`, 422).
+import { z } from '../../_shared/validation.ts';
 
 export type AccionV3 = 'subir' | 'confirmar' | 'descartar';
 
@@ -99,44 +101,43 @@ function fueraDeRango(detalle: string, mensaje: string): ErrorV3 {
   return new ErrorV3('valor_fuera_de_rango', mensaje, { detalle });
 }
 
-function leerFotoId(cuerpo: Record<string, unknown>): string {
-  const id = cuerpo.foto_id;
-  if (typeof id !== 'string' || !UUID_RE.test(id)) {
-    throw fueraDeRango('foto_id', 'foto_id tiene que ser un UUID.');
-  }
-  return id.toLowerCase();
+const MENSAJES_CAMPO: Record<string, string> = {
+  foto_id: 'foto_id tiene que ser un UUID.',
+  reporte_local_id: 'reporte_local_id solo admite letras, números, guion y guion bajo (hasta 100).',
+  bytes: 'bytes tiene que ser un entero mayor que cero.',
+  tipo: 'Falta el tipo de archivo.',
+};
+
+// Un campo por clave y en el orden en que se informa el primer error: foto_id, reporte_local_id, bytes, tipo.
+const fotoIdSchema = z.string().regex(UUID_RE);
+const confirmarSchema = z.object({ foto_id: fotoIdSchema });
+const subirSchema = z.object({
+  foto_id: fotoIdSchema,
+  reporte_local_id: z.string().regex(REPORTE_LOCAL_ID_RE),
+  bytes: z.number().int().positive().safe(),
+  tipo: z.string().trim().min(1),
+});
+
+/** Valida con el esquema y convierte el primer problema en el error del contrato, con el texto del campo. */
+function validarCampos<S extends z.ZodTypeAny>(schema: S, cuerpo: Record<string, unknown>): z.output<S> {
+  const r = schema.safeParse(cuerpo);
+  if (r.success) return r.data;
+  const campo = String(r.error.issues[0]?.path[0] ?? 'cuerpo');
+  throw fueraDeRango(campo, MENSAJES_CAMPO[campo] ?? 'El pedido no es válido.');
 }
 
 /** Valida el cuerpo de un pedido v3. Lanza ErrorV3 con el código del contrato; nunca deja pasar un valor sin validar. */
 export function parsearPedidoV3(cuerpo: Record<string, unknown>): PedidoV3 {
   const accion = cuerpo.accion;
   if (accion === 'confirmar' || accion === 'descartar') {
-    return { accion, fotoId: leerFotoId(cuerpo) };
+    return { accion, fotoId: validarCampos(confirmarSchema, cuerpo).foto_id.toLowerCase() };
   }
   if (accion !== 'subir') {
     throw fueraDeRango('accion', 'accion tiene que ser subir, confirmar o descartar.');
   }
 
-  const fotoId = leerFotoId(cuerpo);
-
-  const reporteLocalId = cuerpo.reporte_local_id;
-  if (typeof reporteLocalId !== 'string' || !REPORTE_LOCAL_ID_RE.test(reporteLocalId)) {
-    throw fueraDeRango(
-      'reporte_local_id',
-      'reporte_local_id solo admite letras, números, guion y guion bajo (hasta 100).'
-    );
-  }
-
-  const bytes = cuerpo.bytes;
-  if (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes <= 0) {
-    throw fueraDeRango('bytes', 'bytes tiene que ser un entero mayor que cero.');
-  }
-
-  const tipoCrudo = cuerpo.tipo;
-  if (typeof tipoCrudo !== 'string' || tipoCrudo.trim() === '') {
-    throw fueraDeRango('tipo', 'Falta el tipo de archivo.');
-  }
-  const tipo = tipoCrudo.trim().toLowerCase();
+  const datos = validarCampos(subirSchema, cuerpo);
+  const tipo = datos.tipo.toLowerCase();
   if (!Object.hasOwn(TIPOS_PERMITIDOS, tipo)) {
     throw new ErrorV3(
       'tipo_no_permitido',
@@ -145,7 +146,13 @@ export function parsearPedidoV3(cuerpo: Record<string, unknown>): PedidoV3 {
     );
   }
 
-  return { accion: 'subir', fotoId, reporteLocalId, bytes, tipo };
+  return {
+    accion: 'subir',
+    fotoId: datos.foto_id.toLowerCase(),
+    reporteLocalId: datos.reporte_local_id,
+    bytes: datos.bytes,
+    tipo,
+  };
 }
 
 /** Clave determinística del objeto, armada por el servidor: el usuario sale del token, nunca del pedido. */

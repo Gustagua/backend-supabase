@@ -24,9 +24,12 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { estadoUsuario } from './user_status.ts';
 import { reportError } from '../_shared/error-reporter.ts';
+import { conCors } from '../_shared/cors.ts';
+import { leerCuerpo } from '../_shared/validation.ts';
+import { exchangeSchema } from './schema.ts';
 
+// Sin `Access-Control-Allow-Origin`: lo pone `conCors` según CORS_ALLOWED_ORIGINS (G-30).
 const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
@@ -134,17 +137,13 @@ async function signAccessTokenJwt(claims: JwtClaims): Promise<SignedJwt> {
   };
 }
 
-interface ExchangeRequestBody {
-  workerToken?: string;
-}
-
 interface ExchangeResponse {
   accessToken: string;
   expiresAt: string; // ISO 8601
   userId: string;
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(conCors(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -155,11 +154,11 @@ Deno.serve(async (req: Request) => {
 
   try {
     // 1. Parsear body
-    const body = (await req.json().catch(() => ({}))) as ExchangeRequestBody;
-    const workerToken = typeof body.workerToken === 'string' ? body.workerToken.trim() : '';
-    if (!workerToken) {
-      return errorResponse('Missing workerToken', 400);
+    const cuerpo = await leerCuerpo(req, exchangeSchema);
+    if (!cuerpo.ok) {
+      return errorResponse(cuerpo.error, 400);
     }
+    const { workerToken } = cuerpo.value;
 
     // 2. Validar env.
     //    SUPABASE_JWT_SECRET es auto-inyectado por la plataforma Supabase
@@ -322,4 +321,4 @@ Deno.serve(async (req: Request) => {
     await reportError(error, { function: 'exchange-worker-token', req });
     return errorResponse(message, 500);
   }
-});
+}));

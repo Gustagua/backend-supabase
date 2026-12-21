@@ -175,3 +175,34 @@ Deno.test('legacy: validarContentType usa la misma lista que la versión 3', () 
   assert.equal(validarContentType('image/heif'), 'image/heif');
   assert.throws(() => validarContentType('video/mp4'), ErrorLegacy);
 });
+
+Deno.test('legacy: un cuerpo con tipos equivocados es 400 INVALID_BODY con mensaje (G-30)', async () => {
+  const casos: Array<Record<string, unknown>> = [
+    { files: 'a.jpg' },
+    { files: [1, 2] },
+    { filename: 5 },
+    { files: ['a.jpg'], report_id: { x: 1 } },
+    { files: ['a.jpg'], response_version: [2] },
+  ];
+  for (const cuerpo of casos) {
+    const { registro, firmados, deps } = entorno();
+    const [req, body] = pedido(cuerpo);
+    const e = await errorDe(() => ejecutarLegacy(req, body, deps));
+    assert.equal(e.status, 400, JSON.stringify(cuerpo));
+    assert.equal(e.code, 'INVALID_BODY');
+    assert.match(e.message, /^(files|filename|report_id|response_version)(\.\d+)?: (tiene que ser|no tiene un formato válido)/);
+    assert.equal(registro.llamadas, 0);
+    assert.equal(firmados.length, 0);
+  }
+});
+
+Deno.test('legacy: los formatos válidos de siempre siguen pasando (filename suelto, report_id numérico, version como texto)', () => {
+  const [req, body] = pedido({ filename: 'a.jpg', report_id: 15, response_version: '2', content_type: null });
+  const p = normalizarPedidoLegacy(req, body);
+  assert.deepEqual(p.files, ['a.jpg']);
+  assert.equal(p.reportId, '15');
+  assert.equal(p.responseVersion, 2);
+  assert.equal(p.contentType, 'image/jpeg');
+  const [req2, body2] = pedido({ files: ['a'], reportId: 'r-1' });
+  assert.equal(normalizarPedidoLegacy(req2, body2).reportId, 'r-1');
+});
