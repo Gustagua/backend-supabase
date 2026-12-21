@@ -295,6 +295,34 @@ if [ "$cod" = 0 ]; then tiene "nada para borrar" "tercera corrida: ya no hay nad
 if grep -E '^(copyto|deletefile) ' "$LB/rclone.log" | grep -vE '^(copyto|deletefile) r2w:bucket-falso/' >/dev/null; then mal "limpiar-huerfanos.sh tocó algo fuera del bucket indicado"; else ok "solo escribe en el bucket indicado"; fi
 if grep -vE '^(size|lsf|copyto|deletefile) ' "$LB/rclone.log"; then mal "limpiar-huerfanos.sh llamó a un comando de rclone inesperado"; else ok "usa solo size, lsf, copyto y deletefile"; fi
 
+# URLs viejas (GMG): con %20, con ?query y con prefijo se cruzan igual que la clave; si no coinciden, el informe avisa y --borrar se niega.
+cat > "$LB/inv.csv" <<'EOT'
+legacy/foto 1.jpg;10;2026-10-01 10:00:00
+legacy/foto2.jpg;11;2026-10-01 10:00:00
+fotos/u1/k.jpg;12;2026-10-01 10:00:00
+fotos/u1/huerfano.jpg;13;2026-10-02 10:00:00
+EOT
+cat > "$LB/claves.txt" <<'EOT'
+imagen;vinculada;activa;media.gustagua.com;url;legacy/foto%201.jpg
+imagen;vinculada;activa;media.gustagua.com;url;legacy/foto2.jpg?v=3#x
+imagen;vinculada;activa;media.gustagua.com;url;pub/fotos/u1/k.jpg
+EOT
+: > "$LB/subidas.txt"
+rm -rf "$LB/bucket"; mkdir -p "$LB/bucket"
+while IFS=';' read -r ruta bytes fecha; do mkdir -p "$LB/bucket/$(dirname "$ruta")"; head -c "$bytes" /dev/zero > "$LB/bucket/$ruta"; done < "$LB/inv.csv"
+SAL="$(R2_HOSTS=media.gustagua.com R2_PREFIJO_URL=pub R2_AHORA="$NOW" SALIDA="$LB/o3" bash scripts/r2/limpiar-huerfanos.sh "$LB/inv.csv" "$LB/claves.txt" "$LB/subidas.txt" 2>&1)"
+[ "$(cat "$LB/o3/plan-limpieza.txt")" = "sin-registro;fotos/u1/huerfano.jpg;13;2026-10-02 10:00:00" ] && ok "URLs con %20, ?query y prefijo (R2_PREFIJO_URL) coinciden con su objeto: no entran al plan" || mal "plan con URLs viejas" "$(cat "$LB/o3/plan-limpieza.txt")"
+tiene "filas_con_url_sin_objeto: 0" "URLs viejas: todas encuentran su objeto"
+no_tiene "AVISO: el cruce por URL no es confiable" "URLs viejas bien cruzadas: sin aviso"
+SAL="$(R2_HOSTS=media.gustagua.com R2_AHORA="$NOW" SALIDA="$LB/o4" bash scripts/r2/limpiar-huerfanos.sh "$LB/inv.csv" "$LB/claves.txt" "$LB/subidas.txt" 2>&1)"
+tiene "filas_con_url_sin_objeto: 1" "URL con prefijo sin R2_PREFIJO_URL: cuenta la fila que no encuentra su objeto"
+tiene "AVISO: el cruce por URL no es confiable" "URL que no coincide: el informe avisa"
+SAL="$(borrar env R2_CONFIRMO_BORRAR=2 R2_HOSTS=media.gustagua.com SALIDA="$LB/o5")"; cod=$?
+[ "$cod" = 5 ] && ok "--borrar con una URL que no coincide con su objeto no borra nada" || mal "--borrar con URL dudosa salió $cod" "$SAL"
+SAL="$(borrar env R2_CONFIRMO_BORRAR=2 R2_HOSTS= SALIDA="$LB/o6")"; cod=$?
+[ "$cod" = 5 ] && ok "--borrar con fotos de solo URL y sin R2_HOSTS no borra nada" || mal "--borrar sin R2_HOSTS salió $cod" "$SAL"
+if existe fotos/u1/k.jpg && existe "legacy/foto 1.jpg" && existe legacy/foto2.jpg && existe fotos/u1/huerfano.jpg; then ok "ningún objeto se borró con el cruce dudoso"; else mal "se borró algo con el cruce dudoso"; fi
+
 # ---------------------------------------------------------------- consultas SQL contra la base del check (datos sintéticos, ROLLBACK)
 if ! command -v psql >/dev/null 2>&1 || ! psql -X -qAt -c 'select 1' >/dev/null 2>&1; then
   echo "# sin base alcanzable: se omiten las pruebas de las consultas SQL"

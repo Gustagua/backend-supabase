@@ -21,6 +21,7 @@
 #   R2_BUCKET, R2_DB_URL    el borrado vuelve a medir el bucket y a consultar la base en el momento (no usa listas viejas)
 #   R2_CONFIRMO_BORRAR=<n>  la cantidad de objetos del plan que se acaba de mostrar (si no coincide, no borra)
 #   R2_BORRAR_TOPE          tope de objetos por corrida (default 200): si el plan lo supera, no borra nada
+#   cruce por URL           si hay fotos que solo tienen URL (GMG) y R2_HOSTS no está definido, o alguna no encuentra su objeto (la URL no coincide con la clave), no borra nada (código 5)
 #   R2_REMOTO               remoto de rclone CON permiso de escritura (default r2; el de las medidas es de solo lectura)
 # Registro de lo borrado: $SALIDA/limpieza-huerfanos.log (fecha;resultado;clase;ruta;bytes;fecha-del-objeto). Lleva ids de usuarios: no se pega en un issue ni en un chat.
 # Activar el borrado en producción lo confirma Cristian (y hace falta el respaldo). Ver scripts/r2/README.md.
@@ -84,6 +85,16 @@ fi
 # 1) El cruce de siempre (solo lectura): deja huerfanos-candidatos.txt y en-vuelo-o-recientes.txt en $SALIDA.
 if [ -n "$CLAVES" ]; then bash scripts/r2/reconciliar.sh "$INV" "$CLAVES"; else bash scripts/r2/reconciliar.sh "$INV"; fi
 
+# 1b) Salvaguarda del cruce por URL: las fotos viejas (GMG) solo tienen URL y su ruta tiene que coincidir con la clave del objeto. Si no se puede
+#     confirmar que coinciden, un objeto CON fila podría figurar como huérfano: el informe lo avisa y --borrar se niega a seguir.
+CRUCE_DUDOSO=""
+if [ -s "$SALIDA/fotos-en-otros-hosts.txt" ] && [ -z "${R2_HOSTS:-}" ]; then
+  CRUCE_DUDOSO="hay fotos que solo tienen URL y R2_HOSTS no está definido: no se sabe cuáles apuntan a este bucket (definí R2_HOSTS=<dominio público de R2>)"
+elif [ -s "$SALIDA/filas-url-sin-objeto.txt" ]; then
+  CRUCE_DUDOSO="$(wc -l < "$SALIDA/filas-url-sin-objeto.txt" | tr -d ' ') fotos del bucket que solo tienen URL no encuentran su objeto: la URL no coincide con la clave (¿falta R2_PREFIJO_URL?) y esos objetos podrían figurar como huérfanos. Revisá $SALIDA/filas-url-sin-objeto.txt"
+fi
+[ -z "$CRUCE_DUDOSO" ] || echo "AVISO: el cruce por URL no es confiable: $CRUCE_DUDOSO"
+
 # 2) El plan: clase;ruta;bytes;fecha. Una subida registrada entra solo si la base la lista como huérfana y el objeto tiene la edad del plazo.
 {
   awk -F';' 'NF == 3 { print "sin-registro;" $1 ";" $2 ";" $3 }' "$SALIDA/huerfanos-candidatos.txt"
@@ -105,6 +116,7 @@ fi
 
 # 3) Borrado (solo con --borrar y todas sus salvaguardas).
 [ "$TOTAL" -gt 0 ] || { echo "nada para borrar"; exit 0; }
+[ -z "$CRUCE_DUDOSO" ] || { echo "no se borra nada: $CRUCE_DUDOSO" >&2; exit 5; }
 [ "$TOTAL" -le "$TOPE" ] || { echo "el plan tiene $TOTAL objetos y el tope es $TOPE (R2_BORRAR_TOPE): no se borra nada. Revisá el plan; algo cambió o el tope es bajo." >&2; exit 3; }
 [ "${R2_CONFIRMO_BORRAR:-}" = "$TOTAL" ] || { echo "R2_CONFIRMO_BORRAR (${R2_CONFIRMO_BORRAR:-sin definir}) no coincide con los $TOTAL objetos del plan: no se borra nada. Revisá el plan y repetí con R2_CONFIRMO_BORRAR=$TOTAL." >&2; exit 4; }
 command -v rclone >/dev/null || { echo "falta rclone (>= 1.59)" >&2; exit 2; }

@@ -80,7 +80,7 @@ Qué dice:
 
 Salida en `$SALIDA`: `huerfanos-candidatos.txt`, `en-r2-sin-fila.txt`, `en-vuelo-o-recientes.txt`, `filas-sin-objeto.txt` y `fotos-en-otros-hosts.txt`. Una lista de candidatos **no es una orden de borrar**: la limpieza es `limpiar-huerfanos.sh` (sección siguiente), con salvaguardas y la decisión de Cristian.
 
-Límites: la hora del inventario es la que informa `rclone` (el margen de «reciente» es de días, así que un desfase de zona horaria no cambia el resultado); las claves con caracteres codificados en la URL (`%xx`) no se decodifican, y las claves de `sign-upload` no los llevan.
+Límites: la hora del inventario es la que informa `rclone` (el margen de «reciente» es de días, así que un desfase de zona horaria no cambia el resultado); las rutas de las URLs viejas se normalizan antes del cruce (sin `?query` ni `#fragmento` y con los `%xx` decodificados); las claves de `sign-upload` no llevan caracteres codificados. Si una foto que solo tiene URL (con host de `R2_HOSTS`) no encuentra su objeto, se cuenta en `filas_con_url_sin_objeto` y se lista en `filas-url-sin-objeto.txt`: señal de que la URL no coincide con la clave (por ejemplo, falta `R2_PREFIJO_URL`).
 
 ## Limpieza de huérfanos (informe por defecto)
 
@@ -118,6 +118,7 @@ Salvaguardas (todas a la vez):
 - `--borrar` explícito y `--respaldo <carpeta>`: cada objeto se copia ahí y se verifica su tamaño **antes** de borrarlo; si el respaldo falla, ese objeto no se borra.
 - Mide el bucket y consulta la base **en el momento** (no usa listas viejas) y `R2_CONFIRMO_BORRAR` tiene que ser la cantidad del plan que se acaba de mostrar; si no coincide, no borra.
 - `R2_BORRAR_TOPE` (default 200 objetos por corrida): si el plan lo supera, no borra nada.
+- **Cruce por URL confiable**: si hay fotos que solo tienen URL (las migradas de GMG) y `R2_HOSTS` no está definido, o alguna no encuentra su objeto (la URL no coincide con la clave), no borra nada (código 5): un objeto con fila podría figurar como huérfano. El informe lo avisa con `AVISO: el cruce por URL no es confiable`.
 - Los plazos mínimos (7 y 3 días) no se pueden bajar; una ruta vacía, absoluta o con `..` nunca se toca.
 - Solo usa `rclone copyto` y `rclone deletefile`, y solo dentro del bucket indicado. Es seguro repetirlo: lo que ya no está no vuelve a entrar al plan y lo que falló se retoma.
 

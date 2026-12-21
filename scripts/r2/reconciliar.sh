@@ -15,7 +15,8 @@
 #        R2_AHORA             «AAAA-MM-DD HH:MM:SS» (UTC) para fijar la fecha de «ahora» (pruebas)
 #        SALIDA               carpeta de salida (default ./r2-salida)
 # Salida: resumen por stdout y, en $SALIDA, las listas (rutas con ids de usuarios: NO las pegues en un issue ni en un chat):
-#   huerfanos-candidatos.txt, en-r2-sin-fila.txt, en-vuelo-o-recientes.txt, filas-sin-objeto.txt, fotos-en-otros-hosts.txt
+#   huerfanos-candidatos.txt, en-r2-sin-fila.txt, en-vuelo-o-recientes.txt, filas-sin-objeto.txt, filas-url-sin-objeto.txt, fotos-en-otros-hosts.txt
+# Las URLs viejas se normalizan (sin ?query ni #fragmento, con los %xx decodificados) antes de cruzarlas con las claves de R2.
 # Una lista de candidatos NO es una orden de borrar: el borrado es otro issue (con salvaguardas y decisión de Cristian).
 set -euo pipefail
 export LC_ALL=C   # decimales con punto y orden estable, sin importar el idioma del sistema
@@ -43,7 +44,7 @@ tr -d '"\r' < "$CLAVES" | grep -v '^linea$' | grep -v '^$' > "$T/db.txt" || true
 if [ -n "${R2_AHORA:-}" ]; then AHORA="$R2_AHORA"; else AHORA="$(date -u '+%Y-%m-%d %H:%M:%S')"; fi
 CORTE="$(date -u -d "$AHORA UTC -$DIAS days" '+%Y-%m-%d %H:%M:%S')"
 
-for f in huerfanos-candidatos en-r2-sin-fila en-vuelo-o-recientes filas-sin-objeto fotos-en-otros-hosts; do : > "$SALIDA/$f.txt"; done
+for f in huerfanos-candidatos en-r2-sin-fila en-vuelo-o-recientes filas-sin-objeto filas-url-sin-objeto fotos-en-otros-hosts; do : > "$SALIDA/$f.txt"; done
 
 awk -F';' -v hosts="${R2_HOSTS:-}" -v prefurl="${R2_PREFIJO_URL:-}" -v ignorar="${R2_IGNORAR_PREFIJOS:-_papelera/}" \
     -v corte="$CORTE" -v dias="$DIAS" -v dir="$SALIDA" '
@@ -53,19 +54,31 @@ awk -F';' -v hosts="${R2_HOSTS:-}" -v prefurl="${R2_PREFIJO_URL:-}" -v ignorar="
     return ruta
   }
   function ignorado(ruta,   i) { for (i = 1; i <= ni; i++) if (ip[i] != "" && index(ruta, ip[i]) == 1) return 1; return 0 }
+  # Ruta de una URL vieja -> clave de objeto: sin ?query ni #fragmento y con los %xx decodificados (una URL con %20 es la clave con espacio).
+  function hexv(c) { return index("0123456789abcdef", tolower(c)) - 1 }
+  function normurl(ruta,   out, h) {
+    sub(/[?#].*$/, "", ruta)
+    out = ""
+    while (match(ruta, /%[0-9A-Fa-f][0-9A-Fa-f]/)) {
+      h = hexv(substr(ruta, RSTART + 1, 1)) * 16 + hexv(substr(ruta, RSTART + 2, 1))
+      out = out substr(ruta, 1, RSTART - 1) (h > 0 ? sprintf("%c", h) : "")
+      ruta = substr(ruta, RSTART + RLENGTH)
+    }
+    return out ruta
+  }
   BEGIN { nh = split(hosts, hs, ","); ni = split(ignorar, ip, ",") }
   # Archivo 1: claves de la base. origen;estado;estado_archivo;host;via;ruta   (via = clave: es una clave de R2; url: sale de la URL de la foto)
   FILENAME == ARGV[1] {   # (no FNR == NR: con el archivo de claves vacío fallaría)
     if (NF != 6) { malas++; next }
     origen = $1; est = $2; arch = $3; host = $4; via = $5; ruta = $6
-    if (via == "url") ruta = quitar(ruta)
+    if (via == "url") ruta = quitar(normurl(ruta))
     if (ruta == "") next
     if (origen == "imagen") {
       nimg++
       conocida[ruta] = 1
       if (est != "vinculada") { npend++; next }       # pendiente o descartada: no tiene objeto por diseño
       if (arch == "archivada") { narch++; next }      # archivada: su objeto ya no tiene por qué estar
-      if (via == "clave" || esr2host(host)) { debe[ruta] = 1; ndebe++ }
+      if (via == "clave" || esr2host(host)) { debe[ruta] = 1; ndebe++; if (via == "url") debeurl[ruta] = 1 }
       else { otros[host]++; otroslista[++no] = host ";" ruta }
     } else if (origen == "subida") {
       if (est == "firmada" || est == "subida") enviuelo[ruta] = 1   # registrada y todavía sin vincular
@@ -88,6 +101,7 @@ awk -F';' -v hosts="${R2_HOSTS:-}" -v prefurl="${R2_PREFIJO_URL:-}" -v ignorar="
   }
   END {
     for (r in debe) if (!(r in enr2)) { nfila++; print r > (dir "/filas-sin-objeto.txt") }
+    for (r in debeurl) if (!(r in enr2)) { nfurl++; print r > (dir "/filas-url-sin-objeto.txt") }
     for (i = 1; i <= no; i++) print otroslista[i] > (dir "/fotos-en-otros-hosts.txt")
     printf "objetos_en_r2: %d (%.1f MB)", nobj, bobj / 1048576
     if (nign) printf "  [fuera del cruce, prefijos ignorados: %d objetos, %.1f MB]", nign, bign / 1048576
@@ -101,6 +115,7 @@ awk -F';' -v hosts="${R2_HOSTS:-}" -v prefurl="${R2_PREFIJO_URL:-}" -v ignorar="
     printf "\n== Filas de la base sin objeto en R2 ==\n"
     printf "filas_que_deberian_estar_en_R2: %d\n", ndebe
     printf "filas_sin_objeto: %d\n", nfila
+    printf "filas_con_url_sin_objeto: %d  [fotos de R2 que solo tienen URL y cuyo objeto no aparece: si no es esperable, la URL no coincide con la clave]\n", nfurl
     if (no > 0) {
       printf "\nfotos de la base con URL de otro host (no se cruzan; pregunta Q10): %d\n", no
       for (h in otros) printf "  %s: %d\n", h, otros[h]
