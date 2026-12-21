@@ -25,7 +25,7 @@ function entorno(opciones: { limite?: number; usuario?: string; sinSesion?: stri
         registro,
         storage,
         publicBase: BASE,
-        limitePorHora: opciones.limite ?? 300,
+        limitePorHora: opciones.limite ?? 100,
       }),
       reportar: (e) => {
         reportados.push(e);
@@ -147,12 +147,13 @@ Deno.test('el exceso de firmas da 429 con Retry-After y respeta las ráfagas has
   assert.equal((await llamar(subir({ foto_id: id(4) }))).status, 200);
 });
 
-Deno.test('una ráfaga de 150 fotos pasa con el límite por defecto (un día entero sin señal)', async () => {
+Deno.test('una ráfaga de 100 fotos pasa con el límite por defecto (100 por hora) y la 101 recibe 429', async () => {
   const { llamar } = entorno();
-  for (let i = 0; i < 150; i++) {
-    const foto = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
-    assert.equal((await llamar(subir({ foto_id: foto }))).status, 200);
+  const foto = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+  for (let i = 0; i < 100; i++) {
+    assert.equal((await llamar(subir({ foto_id: foto(i) }))).status, 200);
   }
+  assert.equal((await llamar(subir({ foto_id: foto(100) }))).status, 429);
 });
 
 Deno.test('«descartar»: la foto deja de contar como pendiente, se borra el objeto y no se puede revivir', async () => {

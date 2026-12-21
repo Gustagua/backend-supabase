@@ -10,7 +10,7 @@ Vía del motor de sincronización del mobile para enviar un reporte. Cubre los d
 
 | Parámetro | Tipo | Notas |
 |---|---|---|
-| `p_piscina_id` | `bigint` | La pileta. Tiene que ser de una cuenta del piletero (o el usuario ser admin) |
+| `p_piscina_id` | `bigint` | La pileta. Tiene que ser de una cuenta del piletero o del supervisor que reporta (o el usuario ser admin) |
 | `p_client_local_id` | `text` | Clave del reporte, estable por borrador. Obligatoria |
 | `p_estado` | `text` | Estado de la pileta (`pileteria.estado_piscina`). Por defecto `regular` |
 | `p_observaciones` | `text` | Opcional |
@@ -33,6 +33,7 @@ Respuesta correcta (`jsonb`):
 
 ## Reglas
 
+- **Quién reporta**: un piletero o un supervisor de piletería con la pileta en una de sus cuentas, o un admin (decisión de Cristian del 21/12/2026, «Reportar»; el mismo criterio vale para `submit_reporte` y para el INSERT directo en `pileteria.reportes`). Otro rol, aunque tenga la cuenta, recibe `42501` `forbidden` (403: sesión válida sin permiso; «inválido» en el contrato). El reporte queda a nombre de quien lo envía.
 - **Idempotente por `(piletero, client_local_id)`.** Dos pileteros con la misma clave no chocan (T-10). Repetir el envío devuelve el mismo reporte **sin cambiar sus datos**; las fotos declaradas que el reporte no conocía se **suman** y las que ya tenía no se duplican ni cambian de estado. La consulta de idempotencia va **antes** de las validaciones de contenido: un reintento cuya respuesta se perdió termina en `ya_estaba` aunque en el medio se haya borrado un producto o se le haya sacado la pileta. Dos envíos simultáneos con la misma clave los serializa el índice único `(piletero_id, client_local_id)`.
 - **Todo o nada.** Las validaciones corren antes de escribir; un rechazo no deja nada guardado (ni reporte ni fotos).
 - **Fotos.** Cada id declarado queda como fila de `pileteria.reporte_imagenes` con `estado_foto = 'pendiente'`, sin URL ni clave. El servidor **no arma la URL** acá: la foto la vincula `sign-upload` v3 (backend-supabase#41) cuando la confirma, que pasa la fila a `vinculada` y le pone `url` y `clave`. Un id repetido en la misma lista es una sola foto; el mismo id en reportes distintos no choca (la unicidad es por reporte).

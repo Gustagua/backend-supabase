@@ -185,9 +185,9 @@ SELECT pg_temp.firmar('e0000000-0000-4000-8000-000000000003', 'rep-9a-3', 5);
 SELECT pileteria.fotos_confirmar('00000000-0000-0000-0000-0000000009a1', 'e0000000-0000-4000-8000-000000000003');
 SELECT is((SELECT count(*)::int FROM pileteria.fotos_subidas_huerfanas() WHERE foto_id::text LIKE 'e0000000%'), 0,
   'una foto subida y sin vincular no figura como huérfana antes del plazo');
-UPDATE pileteria.fotos_subidas SET subida_en = now() - interval '29 days' WHERE foto_id::text LIKE 'e0000000%';
-SELECT is((SELECT count(*)::int FROM pileteria.fotos_subidas_huerfanas() WHERE foto_id::text LIKE 'e0000000%'), 0, 'a los 29 días todavía no (plazo de 30)');
-UPDATE pileteria.fotos_subidas SET subida_en = now() - interval '31 days' WHERE foto_id::text LIKE 'e0000000%';
+UPDATE pileteria.fotos_subidas SET subida_en = now() - interval '2 days' WHERE foto_id::text LIKE 'e0000000%';
+SELECT is((SELECT count(*)::int FROM pileteria.fotos_subidas_huerfanas() WHERE foto_id::text LIKE 'e0000000%'), 0, 'a los 2 días todavía no (plazo de 3)');
+UPDATE pileteria.fotos_subidas SET subida_en = now() - interval '4 days' WHERE foto_id::text LIKE 'e0000000%';
 SELECT is((SELECT array_agg(foto_id::text ORDER BY foto_id::text) FROM pileteria.fotos_subidas_huerfanas() WHERE foto_id::text LIKE 'e0000000%'),
   ARRAY['e0000000-0000-4000-8000-000000000001', 'e0000000-0000-4000-8000-000000000002'],
   'pasado el plazo figuran las que no tienen reporte; la que tiene un reporte con su clave, nunca');

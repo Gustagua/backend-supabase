@@ -37,11 +37,11 @@ SELECT throws_ok(
   $$SELECT public.update_worker_profile('00000000-0000-0000-0000-0000000000b2', '{"nombre":"Hack"}'::jsonb)$$,
   '42501', 'forbidden', 'authenticated sin rol admin recibe forbidden');
 
--- Supervisor: tampoco (decisión pendiente §3 si debe poder; por ahora solo admin)
+-- Supervisor sin cuentas en común con el piletero: tampoco (el supervisor con cuenta en común edita: ver 9h_)
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c3', true);
 SELECT throws_ok(
   $$SELECT public.update_worker_profile('00000000-0000-0000-0000-0000000000b2', '{"nombre":"Hack"}'::jsonb)$$,
-  '42501', 'forbidden', 'supervisor no admin recibe forbidden');
+  '42501', 'forbidden', 'supervisor sin cuenta en común recibe forbidden');
 
 -- Admin: puede editar
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
