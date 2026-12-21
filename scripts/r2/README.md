@@ -205,3 +205,7 @@ R2_BUCKET=<bucket> bash scripts/r2/lifecycle-papelera.sh --aplicar   # agrega la
 ## Pruebas
 
 `deno test --allow-env scripts/r2/` prueba `crecimiento.ts` y `transformaciones.ts` sin red (con un `fetch` falso: consulta, informe, umbral, alerta a Sentry y errores) y `prueba-archivado.ts` contra un S3 falso que recalcula la firma SigV4 de cada pedido. `bash scripts/test-r2.sh` (también corre en `bin/check.sh` y en el CI) prueba el análisis, el cruce, la regla de la papelera (con un `wrangler` falso) y el backfill de bytes (también contra la base del check, con datos de prueba que borra al terminar) con datos sintéticos, los scripts con un `rclone` y un `psql` falsos, y las consultas SQL contra la base del check con datos de prueba en una transacción de solo lectura que se deshace.
+
+## Infrequent Access del histórico (#28)
+
+`lifecycle-ia.ts` valida y aplica (con confirmación) la regla de lifecycle de `infra/r2/lifecycle-ia-historico.json`, desactivada por defecto, y mide con el inventario cuántos GB tienen más de 120 días. Runbook, rollback y qué no está probado: `infra/r2/README.md`.
