@@ -1,7 +1,7 @@
 // Tests de la lógica pura de check-overdue-tasks (issue #51). Sin red ni Supabase.
 import assert from 'node:assert/strict';
 import type { NotificationRule, OverdueTask } from '../_shared/notification-types.ts';
-import { avisadoDesde, findApplicableRule, getPriorityFromDays, getRecipientIds, repetirCadaHoras } from './overdue.ts';
+import { avisadoDesde, findApplicableRule, getPriorityFromDays, getRecipientIds, repetirCadaHoras, sourceRefAviso } from './overdue.ts';
 
 const REGLAS: NotificationRule[] = [
   { dias_atraso_min: 1, dias_atraso_max: 2, destinatarios: ['piletero'], canales: ['inapp'], repetir_cada_horas: 24 },
@@ -167,4 +167,70 @@ Deno.test('avisadoDesde: «solo una vez» cuenta todo el atraso actual', () => {
 Deno.test('avisadoDesde: repetir_cada_horas = 0 avisa en cada corrida', () => {
   const cero = { ...REGLAS[0], repetir_cada_horas: 0 };
   assert.equal(avisadoDesde(cero, null, AHORA).getTime(), AHORA.getTime());
+});
+
+// --- #80: «una sola vez» es por atraso y por regla ---------------------------------------------------------------
+
+/** Libro de avisos falso que replica la consulta de `wasNotifiedSince` (index.ts): destinatario + source_ref + created_at >= since. */
+type Aviso = { recipient: string; source_ref: string; created_at: Date; canales: string[] };
+
+/** Una corrida del worker para una tarea: devuelve los avisos nuevos (los registra en el libro). */
+function corrida(libro: Aviso[], t: OverdueTask, ahora: Date): Aviso[] {
+  const regla = findApplicableRule(t);
+  if (!regla) return [];
+  const since = avisadoDesde(regla, t.ultima_ejecucion, ahora);
+  const ref = sourceRefAviso(t.tarea_piscina_id, regla);
+  const nuevos: Aviso[] = [];
+  for (const id of getRecipientIds(t, regla.destinatarios)) {
+    const yaAvisado = libro.some((a) => a.recipient === id && a.source_ref === ref && a.created_at >= since);
+    if (yaAvisado) continue;
+    nuevos.push({ recipient: id, source_ref: ref, created_at: ahora, canales: regla.canales });
+  }
+  libro.push(...nuevos);
+  return nuevos;
+}
+
+Deno.test('sourceRefAviso: guarda tarea y regla; reglas distintas dan referencias distintas', () => {
+  assert.equal(sourceRefAviso(5, REGLAS[0]), 'tarea_piscina:5:regla:1');
+  assert.equal(sourceRefAviso(5, REGLAS[1]), 'tarea_piscina:5:regla:3');
+  assert.equal(sourceRefAviso(5, REGLAS[2]), 'tarea_piscina:5:regla:7');
+  assert.notEqual(sourceRefAviso(5, REGLAS[2]), sourceRefAviso(6, REGLAS[2]));
+});
+
+Deno.test('#80: el día 7 el piletero y el supervisor reciben una vez el aviso de 7+ por todos sus canales, email incluido', () => {
+  const libro: Aviso[] = [];
+  const ultima = '2026-12-01T10:00:00Z';
+  const dia = (n: number, hora = 9) => new Date(Date.UTC(2026, 11, 1 + n, hora, 0, 0));
+  const t = (dias: number) => tarea({ ultima_ejecucion: ultima, dias_atraso: dias, admin_ids: [] });
+
+  // Días 1 y 2: regla 1-2 (piletero, cada 24 h).
+  assert.deepEqual(corrida(libro, t(1), dia(1)).map((a) => a.recipient), ['p1', 'p2']);
+  assert.deepEqual(corrida(libro, t(1), dia(1, 12)), []); // misma jornada: ya avisados
+  assert.equal(corrida(libro, t(2), dia(2, 10)).length, 2); // pasadas 24 h: vuelve a avisar
+  // Días 3 a 6: regla 3-6 (piletero y supervisor, cada 12 h). Cada nivel cuenta aparte: el supervisor no tenía aviso.
+  assert.deepEqual(corrida(libro, t(3), dia(3)).map((a) => a.recipient), ['p1', 'p2', 's1']);
+  assert.equal(corrida(libro, t(3), dia(3, 22)).length, 3); // pasadas 12 h
+  // Día 7: regla 7+ («una sola vez»): llega aunque haya avisos de los niveles anteriores, con email.
+  const dia7 = corrida(libro, t(7), dia(7));
+  assert.deepEqual(dia7.map((a) => a.recipient), ['p1', 'p2', 's1']);
+  assert.ok(dia7.every((a) => a.canales.includes('email') && a.canales.includes('whatsapp') && a.canales.includes('inapp')));
+  // Y es una sola vez: ni la misma corrida ni los días siguientes lo repiten.
+  assert.deepEqual(corrida(libro, t(7), dia(7, 12)), []);
+  assert.deepEqual(corrida(libro, t(8), dia(8)), []);
+  assert.deepEqual(corrida(libro, t(30), dia(30)), []);
+});
+
+Deno.test('#80: «una sola vez» cuenta solo los avisos de su regla, dentro del atraso actual', () => {
+  const libro: Aviso[] = [];
+  const vieja = { recipient: 'p1', source_ref: sourceRefAviso(1, REGLAS[2]), created_at: new Date('2026-11-20T09:00:00Z'), canales: [] };
+  libro.push(vieja);
+  // Aviso 7+ de un atraso anterior (la tarea se hizo el 01/12): no cuenta, se vuelve a avisar.
+  const t = tarea({ ultima_ejecucion: '2026-12-01T10:00:00Z', dias_atraso: 7, supervisor_ids: [], admin_ids: [] });
+  assert.deepEqual(corrida(libro, t, new Date('2026-12-08T09:00:00Z')).map((a) => a.recipient), ['p1', 'p2']);
+  // Un aviso viejo sin regla en la referencia (`tarea_piscina:1`) no cuenta para ninguna regla.
+  const sinRegla: Aviso[] = [{ recipient: 'p1', source_ref: 'tarea_piscina:1', created_at: new Date('2026-12-07T09:00:00Z'), canales: [] }];
+  assert.equal(corrida(sinRegla, t, new Date('2026-12-08T09:00:00Z')).length, 2);
+  // Otra tarea con la misma regla no se pisa.
+  const otra: Aviso[] = [{ recipient: 'p1', source_ref: sourceRefAviso(2, REGLAS[2]), created_at: new Date('2026-12-07T09:00:00Z'), canales: [] }];
+  assert.equal(corrida(otra, t, new Date('2026-12-08T09:00:00Z')).length, 2);
 });

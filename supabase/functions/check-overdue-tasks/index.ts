@@ -13,8 +13,10 @@
  *              3-6 días → piletero + supervisor por inapp + whatsapp
  *              7+ días  → todos por inapp + whatsapp + email
  * 
- * Anti-spam: usa `repetir_cada_horas` por regla de escalamiento (null = solo una vez por atraso;
- * los avisos anteriores a la última ejecución de la tarea no cuentan).
+ * Anti-spam: usa `repetir_cada_horas` por regla de escalamiento (null = solo una vez por atraso y por regla;
+ * los avisos anteriores a la última ejecución de la tarea no cuentan). Cada aviso guarda en `source_ref` la
+ * regla que lo mandó (`tarea_piscina:<id>:regla:<dias_atraso_min>`), así un aviso de un nivel anterior no
+ * tapa el del nivel siguiente.
  * 
  * Usa la función SQL pileteria.get_tareas_atrasadas() que lee de
  * notifications.task_notification_config y solo hace join para nombres. Ella decide qué está
@@ -30,6 +32,7 @@ import {
   findApplicableRule,
   getPriorityFromDays,
   getRecipientIds,
+  sourceRefAviso,
 } from "./overdue.ts";
 import { sendFromTemplate } from "../_shared/notify-service.ts";
 import { requireServerCaller } from "../_shared/auth.ts";
@@ -62,14 +65,14 @@ const corsHeaders = {
 // ============================================================================
 
 /**
- * Verifica si ya se avisó a este destinatario por esta tarea desde `since`.
- * `since` lo calcula `avisadoDesde` (overdue.ts) con el `repetir_cada_horas` de la regla aplicable.
+ * Verifica si ya se avisó a este destinatario por esta tarea y esta regla (`sourceRef`, de `sourceRefAviso`)
+ * desde `since`. `since` lo calcula `avisadoDesde` (overdue.ts) con el `repetir_cada_horas` de la regla aplicable.
  * Si la consulta falla, tira: ante la duda no se manda (mejor un aviso tarde que repetido).
  */
 async function wasNotifiedSince(
   supabase: SupabaseClient,
   recipientId: string,
-  taskId: number,
+  sourceRef: string,
   since: Date
 ): Promise<boolean> {
   const { data, error } = await supabase
@@ -77,7 +80,7 @@ async function wasNotifiedSince(
     .from('notifications')
     .select('id')
     .eq('recipient_id', recipientId)
-    .eq('source_ref', `tarea_piscina:${taskId}`)
+    .eq('source_ref', sourceRef)
     .gte('created_at', since.toISOString())
     .limit(1);
 
@@ -149,11 +152,13 @@ async function checkOverdueTasks(): Promise<WorkerResult> {
     
     // Anti-spam: `repetir_cada_horas` de la regla aplicable (null = solo una vez por atraso).
     const since = avisadoDesde(regla, task.ultima_ejecucion, new Date());
+    // Los avisos se cuentan por regla: el de un nivel anterior no tapa el de este.
+    const sourceRef = sourceRefAviso(task.tarea_piscina_id, regla);
 
     // Enviar a cada destinatario
     for (const recipientId of recipientIds) {
       try {
-        if (await wasNotifiedSince(supabase, recipientId, task.tarea_piscina_id, since)) {
+        if (await wasNotifiedSince(supabase, recipientId, sourceRef, since)) {
           console.log(`Skipping: ya avisado ${recipientId} por la tarea ${task.tarea_piscina_id} (desde ${since.toISOString()})`);
           notificationsSkipped++;
           continue;
@@ -178,7 +183,7 @@ async function checkOverdueTasks(): Promise<WorkerResult> {
           priority: getPriorityFromDays(task.dias_atraso),
           channels: regla.canales,
           source: 'worker:check_overdue_tasks',
-          source_ref: `tarea_piscina:${task.tarea_piscina_id}`,
+          source_ref: sourceRef,
           action_url: `/piscinas/${task.piscina_id}/reportar`,
         });
 

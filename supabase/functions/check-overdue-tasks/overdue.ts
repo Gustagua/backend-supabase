@@ -74,10 +74,23 @@ export function repetirCadaHoras(regla: NotificationRule): number | null {
 }
 
 /**
- * Desde cuándo cuenta un aviso como «ya avisado» para esta tarea y destinatario.
+ * Referencia con la que se guarda (`notifications.source_ref`) y se busca cada aviso: tarea **y regla de
+ * escalamiento** (la regla se identifica por su `dias_atraso_min`). Así «ya avisado» se mira por regla y un
+ * aviso de un nivel anterior no tapa el del nivel siguiente (#80).
+ * Los avisos viejos, guardados como `tarea_piscina:<id>` sin regla, no cuentan para ninguna regla.
+ */
+export function sourceRefAviso(tareaPiscinaId: number, regla: NotificationRule): string {
+  return `tarea_piscina:${tareaPiscinaId}:regla:${regla.dias_atraso_min}`;
+}
+
+/**
+ * Desde cuándo cuenta un aviso como «ya avisado» para esta tarea, regla y destinatario.
+ * Quien consulta filtra además por `sourceRefAviso` (los avisos de otra regla no cuentan).
  *
  * - Con `repetir_cada_horas = N`: los avisos de las últimas N horas.
- * - Con `null` («solo una vez»): todos los avisos de este atraso.
+ * - Con `null` («solo una vez»): todos los avisos de esta regla dentro de este atraso, es decir, desde la
+ *   última ejecución de la tarea. Una vez por atraso **y por regla**: cada nivel le llega una vez a cada
+ *   destinatario aunque ya haya recibido avisos de un nivel anterior.
  * - En los dos casos, los avisos anteriores a la última ejecución son de un atraso anterior y no cuentan:
  *   si la tarea se hizo y vuelve a atrasarse, se vuelve a avisar.
  */
