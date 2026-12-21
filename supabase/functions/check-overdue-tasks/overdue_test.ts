@@ -77,6 +77,28 @@ Deno.test('findApplicableRule: dias_atraso_max ausente cuenta como sin tope', ()
   assert.equal(findApplicableRule(tarea({ notificacion_reglas: sinTope, dias_atraso: 50 }))?.dias_atraso_min, 2);
 });
 
+Deno.test('días de atraso desde el vencimiento (#82): el escalamiento cuenta días reales de retraso', () => {
+  // `dias_atraso` ya viene de la base como «días pasados desde que venció» (hoy − (última ejecución + período)):
+  //   semanal hecha hace 8 días → 1, diaria hecha anteayer → 1, cada 2 semanas hecha hace 15 → 1, mensual vencida hace 1 día → 1.
+  // Hecha en el último período (diaria hecha ayer → 0) no figura entre las atrasadas, y si llegara con 0 no hay regla.
+  assert.equal(findApplicableRule(tarea({ dias_atraso: 0 })), null);
+  assert.equal(getPriorityFromDays(0), 'low');
+
+  // Semanal: venció hace 1 día (hecha hace 8) → primera regla; hace 3 (hecha hace 10) → segunda; hace 7 (hecha hace 14) → tercera.
+  const semanal = (diasHecha: number) => tarea({ tipo_frecuencia: 'semanal', dias_atraso: diasHecha - 7 });
+  assert.equal(findApplicableRule(semanal(8))?.dias_atraso_min, 1);
+  assert.equal(getPriorityFromDays(semanal(8).dias_atraso), 'normal');
+  assert.equal(findApplicableRule(semanal(9))?.dias_atraso_min, 1);
+  assert.equal(findApplicableRule(semanal(10))?.dias_atraso_min, 3);
+  assert.equal(getPriorityFromDays(semanal(10).dias_atraso), 'high');
+  assert.equal(findApplicableRule(semanal(13))?.dias_atraso_min, 3);
+  assert.equal(findApplicableRule(semanal(14))?.dias_atraso_min, 7);
+  assert.equal(getPriorityFromDays(semanal(14).dias_atraso), 'critical');
+
+  // Diaria: hecha anteayer → 1 día de atraso → primera regla (antes, hecha ayer ya contaba como 1).
+  assert.equal(findApplicableRule(tarea({ tipo_frecuencia: 'diaria', dias_atraso: 1 }))?.dias_atraso_min, 1);
+});
+
 Deno.test('getRecipientIds: une los roles de la regla sin repetir', () => {
   const t = tarea();
   assert.deepEqual(getRecipientIds(t, ['piletero']), ['p1', 'p2']);

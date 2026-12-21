@@ -1,10 +1,14 @@
--- pgTAP: issue #51. pileteria.get_tareas_atrasadas() evalúa el atraso solo con notifications.task_notification_config
+-- pgTAP: issues #51 y #82. pileteria.get_tareas_atrasadas() evalúa el atraso solo con notifications.task_notification_config
 -- (frecuencia duplicada por trigger) y respeta cada tipo: diaria, cada_x_dias, semanal, cada_x_semanas, mensual,
 -- cada_x_meses y el viejo bisemanal (= cada_x_semanas con intervalo 2). En cada tipo se prueba el borde: el último
 -- día que todavía no está atrasada y el primero en que sí lo está.
+-- #82: dias_atraso = días pasados desde que la tarea venció = hoy − (última ejecución + período). Una diaria
+-- vence el día siguiente a su última ejecución (hecha ayer → 0 días y no figura; anteayer → 1). Una tarea figura
+-- desde 1 día de atraso; nunca hecha figura con 999.
 -- Los timestamps se arman con CURRENT_DATE (la transacción de la prueba) y 14:00 del día, para no depender de la fecha de hoy.
+-- Los casos mensuales parten del día 1 de un mes (sin el recorte de fin de mes de «+ 1 mes») para no depender de la fecha de hoy.
 BEGIN;
-SELECT plan(33);
+SELECT plan(40);
 
 -- ---- Fixtures: un hotel con un piletero asignado y una piscina; una tarea por caso
 INSERT INTO auth.users (id) VALUES ('00000000-0000-0000-0000-0000000051a1');
@@ -17,24 +21,42 @@ INSERT INTO worker.user_cuentas (user_id, cuenta_id)
 INSERT INTO pileteria.piscinas (id, cuenta_id, nombre) OVERRIDING SYSTEM VALUE
   VALUES (99600, '10000000-0000-0000-0000-000000005101', 'Pileta 51');
 
--- (id de tarea, tipo, intervalo, hace cuántos días se hizo por última vez; NULL = nunca) y, aparte, el desplazamiento en meses.
-CREATE TEMP TABLE caso (tarea_id bigint PRIMARY KEY, tipo text, intervalo int, hace_dias int, hace_meses int, descripcion text);
+-- (id de tarea, tipo, intervalo, día de la última ejecución; NULL = nunca, días de atraso esperados; -1 = no figura).
+-- `primero` = día 1 del mes en curso: los casos de meses parten de un día 1 para que «+ N meses» no se recorte a fin de mes.
+CREATE TEMP TABLE caso (tarea_id bigint PRIMARY KEY, tipo text, intervalo int, ultima_dia date, esperado int, descripcion text);
 INSERT INTO caso VALUES
-  (99601, 'diaria',         1, 0,    NULL, 'diaria hecha hoy'),
-  (99602, 'diaria',         1, 1,    NULL, 'diaria hecha ayer'),
-  (99603, 'cada_x_dias',    3, 3,    NULL, 'cada 3 días, hecha hace 3'),
-  (99604, 'cada_x_dias',    3, 4,    NULL, 'cada 3 días, hecha hace 4'),
-  (99605, 'semanal',        1, 7,    NULL, 'semanal, hecha hace 7'),
-  (99606, 'semanal',        1, 8,    NULL, 'semanal, hecha hace 8'),
-  (99607, 'cada_x_semanas', 2, 14,   NULL, 'cada 2 semanas, hecha hace 14'),
-  (99608, 'cada_x_semanas', 2, 15,   NULL, 'cada 2 semanas, hecha hace 15'),
-  (99609, 'mensual',        1, NULL, 1,    'mensual, hecha hace 1 mes'),
-  (99610, 'mensual',        1, 1,    1,    'mensual, hecha hace 1 mes y 1 día'),
-  (99611, 'cada_x_meses',   2, NULL, 2,    'cada 2 meses, hecha hace 2 meses'),
-  (99612, 'cada_x_meses',   2, 1,    2,    'cada 2 meses, hecha hace 2 meses y 1 día'),
-  (99613, 'bisemanal',      1, 14,   NULL, 'bisemanal, hecha hace 14'),
-  (99614, 'bisemanal',      1, 15,   NULL, 'bisemanal, hecha hace 15'),
-  (99615, 'cada_x_dias',    5, NULL, NULL, 'cada 5 días, nunca hecha');
+  (99601, 'diaria',         1, CURRENT_DATE,     -1, 'diaria hecha hoy: no figura'),
+  (99602, 'diaria',         1, CURRENT_DATE - 1, -1, 'diaria hecha ayer: vence hoy (0 días), no figura'),
+  (99619, 'diaria',         1, CURRENT_DATE - 2,  1, 'diaria hecha anteayer: 1 día de atraso'),
+  (99620, 'diaria',         1, CURRENT_DATE - 5,  4, 'diaria hecha hace 5 días: 4 días de atraso'),
+  (99603, 'cada_x_dias',    3, CURRENT_DATE - 3, -1, 'cada 3 días, hecha hace 3: vence hoy, no figura'),
+  (99604, 'cada_x_dias',    3, CURRENT_DATE - 4,  1, 'cada 3 días, hecha hace 4: 1 día de atraso'),
+  (99626, 'cada_x_dias',    3, CURRENT_DATE - 10, 7, 'cada 3 días, hecha hace 10: 7 días de atraso'),
+  (99605, 'semanal',        1, CURRENT_DATE - 7, -1, 'semanal, hecha hace 7: vence hoy, no figura'),
+  (99606, 'semanal',        1, CURRENT_DATE - 8,  1, 'semanal, hecha hace 8: 1 día de atraso'),
+  (99621, 'semanal',        1, CURRENT_DATE - 14, 7, 'semanal, hecha hace 14: 7 días de atraso'),
+  (99607, 'cada_x_semanas', 2, CURRENT_DATE - 14, -1, 'cada 2 semanas, hecha hace 14: vence hoy, no figura'),
+  (99608, 'cada_x_semanas', 2, CURRENT_DATE - 15,  1, 'cada 2 semanas, hecha hace 15: 1 día de atraso'),
+  (99623, 'cada_x_semanas', 2, CURRENT_DATE - 20,  6, 'cada 2 semanas, hecha hace 20: 6 días de atraso'),
+  (99613, 'bisemanal',      1, CURRENT_DATE - 14, -1, 'bisemanal (deprecado), hecha hace 14: vence hoy, no figura'),
+  (99614, 'bisemanal',      1, CURRENT_DATE - 15,  1, 'bisemanal (deprecado), hecha hace 15: 1 día de atraso'),
+  (99625, 'bisemanal',      1, CURRENT_DATE - 21,  7, 'bisemanal (deprecado), hecha hace 21: 7 días de atraso'),
+  -- Meses: el día 1 del mes en curso vence el día 1 del mes próximo; el día 1 del mes pasado venció el día 1 de este mes
+  -- (atraso = día de hoy − 1, y si hoy es día 1 son 0 días y no figura); el día 10 de hace 2 meses venció el 10 del mes pasado.
+  (99609, 'mensual',        1, date_trunc('month', CURRENT_DATE)::date, -1,
+    'mensual, hecha el día 1 de este mes: vence el mes próximo, no figura'),
+  (99610, 'mensual',        1, (date_trunc('month', CURRENT_DATE) - interval '1 month')::date,
+    CASE WHEN extract(day FROM CURRENT_DATE) = 1 THEN -1 ELSE extract(day FROM CURRENT_DATE)::int - 1 END,
+    'mensual, hecha el día 1 del mes pasado: venció el día 1 de este mes'),
+  (99627, 'mensual',        1, (date_trunc('month', CURRENT_DATE) - interval '2 months' + interval '9 days')::date,
+    CURRENT_DATE - (date_trunc('month', CURRENT_DATE) - interval '1 month' + interval '9 days')::date,
+    'mensual, hecha el 10 de hace 2 meses: venció el 10 del mes pasado'),
+  (99611, 'cada_x_meses',   2, (date_trunc('month', CURRENT_DATE) - interval '1 month')::date, -1,
+    'cada 2 meses, hecha el día 1 del mes pasado: vence el mes próximo, no figura'),
+  (99612, 'cada_x_meses',   2, (date_trunc('month', CURRENT_DATE) - interval '2 months')::date,
+    CASE WHEN extract(day FROM CURRENT_DATE) = 1 THEN -1 ELSE extract(day FROM CURRENT_DATE)::int - 1 END,
+    'cada 2 meses, hecha el día 1 de hace 2 meses: venció el día 1 de este mes'),
+  (99615, 'cada_x_dias',    5, NULL, 999, 'nunca hecha: atrasada con 999 días');
 INSERT INTO pileteria.tareas (id, nombre) OVERRIDING SYSTEM VALUE SELECT tarea_id, 'Tarea 51 ' || descripcion FROM caso;
 -- Más tareas: sin frecuencia (99616), con la config apagada (99617) y con la asignación inactiva (99618).
 INSERT INTO pileteria.tareas (id, nombre) OVERRIDING SYSTEM VALUE VALUES
@@ -42,12 +64,10 @@ INSERT INTO pileteria.tareas (id, nombre) OVERRIDING SYSTEM VALUE VALUES
 
 -- La frecuencia entra por tareas_piscina: el trigger de alta crea task_notification_config con la frecuencia duplicada.
 INSERT INTO pileteria.tareas_piscina (tarea_id, piscina_id, tipo_frecuencia, intervalo, ultima_ejecucion)
-  SELECT tarea_id, 99600, tipo::pileteria.tipo_frecuencia, intervalo,
-         ((CURRENT_DATE - coalesce(hace_meses, 0) * interval '1 month' - coalesce(hace_dias, 0) * interval '1 day')::timestamp
-           + time '14:00')::timestamptz
-  FROM caso WHERE NOT (hace_dias IS NULL AND hace_meses IS NULL);
+  SELECT tarea_id, 99600, tipo::pileteria.tipo_frecuencia, intervalo, (ultima_dia + time '14:00')::timestamptz
+  FROM caso WHERE ultima_dia IS NOT NULL;
 INSERT INTO pileteria.tareas_piscina (tarea_id, piscina_id, tipo_frecuencia, intervalo)
-  SELECT tarea_id, 99600, tipo::pileteria.tipo_frecuencia, intervalo FROM caso WHERE hace_dias IS NULL AND hace_meses IS NULL;
+  SELECT tarea_id, 99600, tipo::pileteria.tipo_frecuencia, intervalo FROM caso WHERE ultima_dia IS NULL;
 INSERT INTO pileteria.tareas_piscina (tarea_id, piscina_id) VALUES (99616, 99600);
 INSERT INTO pileteria.tareas_piscina (tarea_id, piscina_id, tipo_frecuencia, intervalo)
   VALUES (99617, 99600, 'diaria', 1);
@@ -68,39 +88,20 @@ SELECT is((SELECT ultima_ejecucion FROM notifications.task_notification_config
 CREATE TEMP TABLE atrasadas AS
   SELECT * FROM pileteria.get_tareas_atrasadas() WHERE cuenta_id = '10000000-0000-0000-0000-000000005101';
 
--- ---- Un caso en el borde que todavía no está atrasado y otro que sí, por tipo
-SELECT is((SELECT count(*)::int FROM atrasadas WHERE tarea_id = 99601), 0, 'diaria: hecha hoy no está atrasada');
-SELECT is((SELECT dias_atraso FROM atrasadas WHERE tarea_id = 99602), 1, 'diaria: hecha ayer está atrasada (1 día)');
+-- ---- Cada caso: los días de atraso desde que venció (-1 = no figura entre las atrasadas)
+SELECT is(coalesce(a.dias_atraso, -1), c.esperado, c.descripcion)
+FROM caso c LEFT JOIN atrasadas a ON a.tarea_id = c.tarea_id
+ORDER BY c.tarea_id;
 
-SELECT is((SELECT count(*)::int FROM atrasadas WHERE tarea_id = 99603), 0, 'cada_x_dias: hecha hace 3 con intervalo 3 no está atrasada');
-SELECT is((SELECT dias_atraso FROM atrasadas WHERE tarea_id = 99604), 4, 'cada_x_dias: hecha hace 4 con intervalo 3 está atrasada');
-
-SELECT is((SELECT count(*)::int FROM atrasadas WHERE tarea_id = 99605), 0, 'semanal: hecha hace 7 días no está atrasada');
-SELECT is((SELECT dias_atraso FROM atrasadas WHERE tarea_id = 99606), 8, 'semanal: hecha hace 8 días está atrasada');
-
-SELECT is((SELECT count(*)::int FROM atrasadas WHERE tarea_id = 99607), 0, 'cada_x_semanas: hecha hace 14 días con intervalo 2 no está atrasada');
-SELECT is((SELECT dias_atraso FROM atrasadas WHERE tarea_id = 99608), 15, 'cada_x_semanas: hecha hace 15 días con intervalo 2 está atrasada');
-
-SELECT is((SELECT count(*)::int FROM atrasadas WHERE tarea_id = 99609), 0, 'mensual: hecha hace 1 mes no está atrasada');
-SELECT is((SELECT count(*)::int FROM atrasadas WHERE tarea_id = 99610), 1, 'mensual: hecha hace 1 mes y 1 día está atrasada');
-
-SELECT is((SELECT count(*)::int FROM atrasadas WHERE tarea_id = 99611), 0, 'cada_x_meses: hecha hace 2 meses con intervalo 2 no está atrasada');
-SELECT is((SELECT count(*)::int FROM atrasadas WHERE tarea_id = 99612), 1, 'cada_x_meses: hecha hace 2 meses y 1 día con intervalo 2 está atrasada');
-
-SELECT is((SELECT count(*)::int FROM atrasadas WHERE tarea_id = 99613), 0,
-  'bisemanal (deprecado): hecha hace 14 días no está atrasada (intervalo 1 = 2 semanas)');
-SELECT is((SELECT dias_atraso FROM atrasadas WHERE tarea_id = 99614), 15, 'bisemanal (deprecado): hecha hace 15 días está atrasada');
-
--- ---- Nunca hecha, sin frecuencia, config apagada y asignación inactiva
-SELECT is((SELECT dias_atraso FROM atrasadas WHERE tarea_id = 99615), 999, 'nunca hecha: atrasada con 999 días');
+-- ---- Sin frecuencia, config apagada y asignación inactiva
 SELECT is((SELECT count(*)::int FROM atrasadas WHERE tarea_id = 99616), 0, 'sin frecuencia: nunca está atrasada');
 SELECT is((SELECT count(*)::int FROM atrasadas WHERE tarea_id = 99617), 0, 'con la config de alertas apagada: no se lista');
 SELECT is((SELECT count(*)::int FROM atrasadas WHERE tarea_id = 99618), 0, 'con la asignación inactiva: no se lista');
 
--- ---- Resumen: exactamente las atrasadas esperadas, nada más
+-- ---- Resumen: exactamente las atrasadas esperadas, nada más, de la más atrasada a la menos
 SELECT is((SELECT array_agg(tarea_id ORDER BY tarea_id) FROM atrasadas),
-  ARRAY[99602, 99604, 99606, 99608, 99610, 99612, 99614, 99615]::bigint[],
-  'solo las tareas pasadas de su período figuran como atrasadas');
+  (SELECT array_agg(tarea_id ORDER BY tarea_id) FROM caso WHERE esperado >= 0),
+  'solo las tareas que ya vencieron figuran como atrasadas');
 SELECT is((SELECT tipo_frecuencia FROM atrasadas WHERE tarea_id = 99612), 'cada_x_meses', 'devuelve el tipo de frecuencia');
 
 -- ---- Reglas y destinatarios
@@ -128,8 +129,8 @@ UPDATE pileteria.tareas_piscina SET tipo_frecuencia = 'cada_x_semanas', interval
 SELECT is((SELECT count(*)::int FROM pileteria.get_tareas_atrasadas() r WHERE r.tarea_id = 99604), 0,
   'pasar de cada 3 días a cada semana (hecha hace 4) saca la tarea de las atrasadas');
 UPDATE pileteria.tareas_piscina SET intervalo = 2, tipo_frecuencia = 'cada_x_dias' WHERE tarea_id = 99604;
-SELECT is((SELECT dias_atraso FROM pileteria.get_tareas_atrasadas() r WHERE r.tarea_id = 99604), 4,
-  'pasar a cada 2 días (hecha hace 4) la vuelve a listar');
+SELECT is((SELECT dias_atraso FROM pileteria.get_tareas_atrasadas() r WHERE r.tarea_id = 99604), 2,
+  'pasar a cada 2 días (hecha hace 4) la vuelve a listar, con 2 días de atraso desde que venció');
 
 -- ---- Seguridad: la función sigue siendo del servidor
 SELECT is((SELECT proconfig FROM pg_proc WHERE oid = 'pileteria.get_tareas_atrasadas()'::regprocedure), ARRAY['search_path=""'],

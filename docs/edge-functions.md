@@ -284,19 +284,28 @@ La función SQL `pileteria.get_tareas_atrasadas()` (solo `service_role`) evalúa
 `pileteria.tareas_piscina` (`tipo_frecuencia`, `intervalo`, `dias_semana`, `dia_del_mes`, `ultima_ejecucion`),
 sin joins para decidir. Los joins a piscina, hotel y tarea son solo para los nombres y los destinatarios.
 
-| `tipo_frecuencia` | Está atrasada cuando la última ejecución es anterior a… |
-|-------------------|----------------------------------------------------------|
-| `diaria` | hoy (se hizo antes de hoy) |
-| `cada_x_dias` | hoy − `intervalo` días |
-| `semanal` | hoy − 7 días |
-| `cada_x_semanas` | hoy − `intervalo` × 7 días |
-| `bisemanal` (deprecado) | hoy − `intervalo` × 14 días (equivale a `cada_x_semanas` con intervalo 2) |
-| `mensual` | hoy − 1 mes |
-| `cada_x_meses` | hoy − `intervalo` meses |
+Cada tarea **vence** el día `última ejecución + período` y `dias_atraso` son los **días pasados desde que
+venció**: `hoy − (última ejecución + período)`. Una tarea figura como atrasada desde 1 día de atraso (con 0 días
+vence hoy y todavía no se avisa).
+
+| `tipo_frecuencia` | Período (vence el día…) | Ejemplo |
+|-------------------|-------------------------|---------|
+| `diaria` | última ejecución + 1 día | hecha ayer → 0 días (no figura); anteayer → 1 |
+| `cada_x_dias` | última ejecución + `intervalo` días | cada 3, hecha hace 4 → 1 |
+| `semanal` | última ejecución + 7 días | hecha hace 8 → 1 |
+| `cada_x_semanas` | última ejecución + `intervalo` × 7 días | cada 2 semanas, hecha hace 15 → 1 |
+| `bisemanal` (deprecado) | última ejecución + `intervalo` × 14 días (equivale a `cada_x_semanas` con intervalo 2) | hecha hace 15 → 1 |
+| `mensual` | última ejecución + 1 mes | hecha el 1° del mes pasado → días del mes en curso − 1 |
+| `cada_x_meses` | última ejecución + `intervalo` meses | cada 2 meses, hecha hace 2 meses y 3 días → 3 |
+
+Los días se cuentan por fecha (sin la hora de la ejecución). Con meses, la suma sigue la de Postgres: si el mes
+siguiente no tiene ese día, vence el último (hecha el 31 de enero, mensual → vence el 28 o 29 de febrero).
 
 Nunca hecha (`ultima_ejecucion` nula) = atrasada, con `dias_atraso` = 999. Sin frecuencia, con la config apagada
-(`enabled = false`) o con la asignación inactiva, no se lista. `dias_atraso` son los **días desde la última
-ejecución**. `dias_semana` y `dia_del_mes` se guardan pero no cambian cuándo se considera atrasada.
+(`enabled = false`) o con la asignación inactiva, no se lista. `dias_semana` y `dia_del_mes` se guardan pero
+no cambian cuándo vence una tarea (no hay vencimiento por día fijo de la semana o del mes).
+Como las reglas de escalamiento (abajo) cuentan estos días, cuentan **días reales de retraso**: la primera regla
+(1-2 días) avisa a partir del primer día después del vencimiento.
 Tests: `supabase/tests/9g_tareas_atrasadas_frecuencias.sql`.
 
 ### Lógica de Escalamiento
