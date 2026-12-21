@@ -82,6 +82,30 @@ Salida en `$SALIDA`: `huerfanos-candidatos.txt`, `en-r2-sin-fila.txt`, `en-vuelo
 
 Límites: la hora del inventario es la que informa `rclone` (el margen de «reciente» es de días, así que un desfase de zona horaria no cambia el resultado); las claves con caracteres codificados en la URL (`%xx`) no se decodifican, y las claves de `sign-upload` no los llevan.
 
+## Alerta de crecimiento del bucket (informe mensual y umbral)
+
+`crecimiento.ts` (Deno) consulta la analítica de Cloudflare (GraphQL, dataset `r2StorageAdaptiveGroups`) y responde dos cosas: **cuántos GB y objetos tiene el bucket y cuánto creció en la ventana** (informe), y **si superó el umbral** (alerta). Solo lectura: no toca el bucket ni la base, y no necesita `rclone`.
+
+```sh
+CF_ACCOUNT_ID=<id de la cuenta> CF_API_TOKEN=<token> R2_BUCKET=<bucket> \
+  deno run --allow-env --allow-net scripts/r2/crecimiento.ts [--solo-alerta]
+```
+
+| Variable | Qué es |
+|---|---|
+| `CF_ACCOUNT_ID` | Id de la cuenta de Cloudflare (obligatoria). |
+| `CF_API_TOKEN` | Token de API con el permiso **Account Analytics: Read** (obligatoria; es solo lectura, no sirve para escribir en el bucket). |
+| `R2_BUCKET` | Nombre del bucket de fotos (obligatoria). |
+| `R2_UMBRAL_GB` | Umbral de alerta en GB (1 GB = 1.000.000.000 bytes; se cuentan datos + metadatos). **Lo define Cristian.** Mientras no lo defina rige un valor provisorio de **8 GB** (80 % de los 10 GB gratis de R2 Standard) y el informe lo marca como `PROVISORIO`. Acepta coma decimal. |
+| `R2_DIAS_INFORME` | Ventana del informe en días, de 1 a 31 (default 30; Cloudflare no deja consultar más de 31). |
+| `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | Opcionales: adónde se manda la alerta (el mismo Sentry de las Edge Functions, `function=r2-crecimiento`). Sin DSN la alerta queda en la salida y en el código de salida. |
+
+Salida del informe: GB y objetos actuales y de hace N días, el crecimiento (GB, % y objetos), el umbral y qué porcentaje se usó. `--solo-alerta` no imprime nada mientras todo esté bajo el umbral (la corrida de rutina); el informe completo lo da la corrida mensual.
+
+Códigos de salida: `0` bajo el umbral · `1` **alerta** (umbral superado: dice qué pasa y qué hacer) · `2` configuración o consulta fallida (falta una variable, token sin permiso, bucket sin datos…). Los datos de almacenamiento de Cloudflare pueden demorar unas horas.
+
+**Programada**: `.forgejo/workflows/r2-crecimiento.yml` corre todos los lunes a las 12:00 UTC (y a mano con «Run workflow»): revisa el umbral y, el primer lunes del mes, deja además el informe en el log del job. Si supera el umbral el job queda en rojo y avisa a Sentry. **Falta, de Cristian** (secrets y variables del repo en Forgejo, nunca en el código): `CF_ACCOUNT_ID`, `CF_API_TOKEN`, `R2_BUCKET` y, para que avise a Sentry, `SENTRY_DSN`; la variable `R2_UMBRAL_GB` con el umbral que elija. Mientras falten los tres primeros el job avisa y termina en verde sin consultar nada. Como alternativa sin CI, un cron en una PC con las mismas variables.
+
 ## Pruebas
 
-`bash scripts/test-r2.sh` (también corre en `bin/check.sh` y en el CI) prueba el análisis y el cruce con datos sintéticos, los scripts con un `rclone` y un `psql` falsos, y las consultas SQL contra la base del check con datos de prueba en una transacción de solo lectura que se deshace.
+`deno test --allow-env scripts/r2/` prueba `crecimiento.ts` sin red (con un `fetch` falso: consulta, informe, umbral, alerta a Sentry y errores). `bash scripts/test-r2.sh` (también corre en `bin/check.sh` y en el CI) prueba el análisis y el cruce con datos sintéticos, los scripts con un `rclone` y un `psql` falsos, y las consultas SQL contra la base del check con datos de prueba en una transacción de solo lectura que se deshace.
