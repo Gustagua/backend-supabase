@@ -273,9 +273,33 @@ SELECT cron.schedule(
 );
 ```
 
+### Qué tareas se consideran atrasadas
+
+La función SQL `pileteria.get_tareas_atrasadas()` (solo `service_role`) evalúa el atraso **solo con
+`notifications.task_notification_config`**: la frecuencia de la tarea se duplica ahí por trigger desde
+`pileteria.tareas_piscina` (`tipo_frecuencia`, `intervalo`, `dias_semana`, `dia_del_mes`, `ultima_ejecucion`),
+sin joins para decidir. Los joins a piscina, hotel y tarea son solo para los nombres y los destinatarios.
+
+| `tipo_frecuencia` | Está atrasada cuando la última ejecución es anterior a… |
+|-------------------|----------------------------------------------------------|
+| `diaria` | hoy (se hizo antes de hoy) |
+| `cada_x_dias` | hoy − `intervalo` días |
+| `semanal` | hoy − 7 días |
+| `cada_x_semanas` | hoy − `intervalo` × 7 días |
+| `bisemanal` (deprecado) | hoy − `intervalo` × 14 días (equivale a `cada_x_semanas` con intervalo 2) |
+| `mensual` | hoy − 1 mes |
+| `cada_x_meses` | hoy − `intervalo` meses |
+
+Nunca hecha (`ultima_ejecucion` nula) = atrasada, con `dias_atraso` = 999. Sin frecuencia, con la config apagada
+(`enabled = false`) o con la asignación inactiva, no se lista. `dias_atraso` son los **días desde la última
+ejecución**. `dias_semana` y `dia_del_mes` se guardan pero no cambian cuándo se considera atrasada.
+Tests: `supabase/tests/9g_tareas_atrasadas_frecuencias.sql`.
+
 ### Lógica de Escalamiento
 
-Cada `tareas_piscina` tiene un campo `notificacion_config`:
+Cada `tareas_piscina` tiene una fila en `notifications.task_notification_config` con sus reglas
+(`reglas`, JSONB). La regla aplicable es la primera cuyo rango `[dias_atraso_min, dias_atraso_max]` contiene los
+días de atraso (`dias_atraso_max: null` = sin tope):
 
 ```json
 {
@@ -285,19 +309,22 @@ Cada `tareas_piscina` tiene un campo `notificacion_config`:
       "dias_atraso_min": 1,
       "dias_atraso_max": 2,
       "destinatarios": ["piletero"],
-      "canales": ["inapp"]
+      "canales": ["inapp"],
+      "repetir_cada_horas": 24
     },
     {
       "dias_atraso_min": 3,
       "dias_atraso_max": 6,
       "destinatarios": ["piletero", "supervisor"],
-      "canales": ["inapp", "whatsapp"]
+      "canales": ["inapp", "whatsapp"],
+      "repetir_cada_horas": 24
     },
     {
       "dias_atraso_min": 7,
       "dias_atraso_max": null,
       "destinatarios": ["piletero", "supervisor", "admin"],
-      "canales": ["inapp", "whatsapp", "email"]
+      "canales": ["inapp", "whatsapp", "email"],
+      "repetir_cada_horas": 12
     }
   ]
 }
@@ -307,6 +334,16 @@ Cada `tareas_piscina` tiene un campo `notificacion_config`:
 - `piletero`: Pileteros asignados a la cuenta
 - `supervisor`: Supervisores asignados a la cuenta
 - `admin`: Administradores del sistema
+
+**Repetición (`repetir_cada_horas`, por regla):** el worker no avisa dos veces al mismo destinatario por la
+misma tarea dentro de ese plazo (cuenta cada aviso previo con `source_ref = tarea_piscina:<id>`).
+- Un número de horas: vuelve a avisar pasado ese plazo mientras siga atrasada.
+- `null` (o ausente): **una sola vez por atraso**. Los avisos anteriores a la última ejecución de la tarea no
+  cuentan: si se hace y más adelante vuelve a atrasarse, se vuelve a avisar.
+- Si no se puede consultar los avisos previos, no se manda (queda como error de la corrida, respuesta 207).
+
+La lógica de reglas, destinatarios y repetición está en `check-overdue-tasks/overdue.ts` (tests en
+`overdue_test.ts`).
 
 ### Invocación Manual
 

@@ -68,7 +68,10 @@ export interface NotificationRule {
   dias_atraso_max: number | null;
   destinatarios: RecipientRole[];
   canales: Channel[];
-  /** Horas entre re-notificaciones. null = notificar solo una vez. */
+  /**
+   * Horas entre re-notificaciones. null = notificar solo una vez por atraso: si la tarea se hace y vuelve
+   * a atrasarse, se vuelve a avisar (decisión del orquestador, mapa §2, issue #51).
+   */
   repetir_cada_horas?: number | null;
 }
 
