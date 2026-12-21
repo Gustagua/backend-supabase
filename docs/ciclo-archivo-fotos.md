@@ -6,7 +6,7 @@ Migración `20261220180000_reporte_imagenes_ciclo_archivo.sql` (issue #66, parte
 |---|---|---|---|
 | `pileteria.reporte_imagenes` | `estado_archivo` | `text`, `'activa'` (`activa`, `recomprimida`, `archivada`) | Ciclo de archivo de la foto. **No** es `estado_foto` (`pendiente`, `vinculada`, `descartada`), que es el estado del envío. |
 | `pileteria.reporte_imagenes` | `archivada_en` | `timestamptz`, NULL | Cuándo se archivó. Obligatoria si `estado_archivo = 'archivada'`. |
-| `pileteria.reporte_imagenes` | `bytes_original`, `bytes_actual` | `bigint`, NULL | Tamaño al subir y tamaño actual. NULL hasta el backfill de B-23b. |
+| `pileteria.reporte_imagenes` | `bytes_original`, `bytes_actual` | `bigint`, NULL | Tamaño al subir y tamaño actual. NULL hasta el backfill de B-23b (`scripts/r2/backfill-bytes.sh`, ver `scripts/r2/README.md`). |
 
 Archivar no borra la fila ni la `url`: la app muestra «Foto archivada (histórico)» cuando `estado_archivo = 'archivada'`.
 

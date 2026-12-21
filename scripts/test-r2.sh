@@ -323,6 +323,103 @@ SAL="$(borrar env R2_CONFIRMO_BORRAR=2 R2_HOSTS= SALIDA="$LB/o6")"; cod=$?
 [ "$cod" = 5 ] && ok "--borrar con fotos de solo URL y sin R2_HOSTS no borra nada" || mal "--borrar sin R2_HOSTS salió $cod" "$SAL"
 if existe fotos/u1/k.jpg && existe "legacy/foto 1.jpg" && existe legacy/foto2.jpg && existe fotos/u1/huerfano.jpg; then ok "ningún objeto se borró con el cruce dudoso"; else mal "se borró algo con el cruce dudoso"; fi
 
+# ---------------------------------------------------------------- backfill de bytes (backfill-bytes.sh, backend-supabase#67)
+# Solo lee el inventario: ni rclone ni nada que escriba en el bucket. En la base solo hace un UPDATE acotado, y solo con --aplicar.
+if grep -nE 'rclone|DELETE|INSERT +INTO|TRUNCATE|DROP ' scripts/r2/backfill-bytes.sh | grep -vE '^[0-9]+:#'; then mal "backfill-bytes.sh usa rclone o una escritura que no debería"; else ok "backfill-bytes.sh no usa rclone ni borra ni inserta"; fi
+BB="$T/bb"; mkdir -p "$BB/bin"
+cat > "$BB/inv.csv" <<'EOF'
+u1/r1/a.jpg;1000;2026-10-01 10:00:00
+u1/r1/b.jpg;2000;2026-10-01 10:00:00
+u1/r1/c.jpg;3000;2026-10-01 10:00:00
+u1/r1/d.jpg;4000;2026-10-01 10:00:00
+legacy/foto 1.jpg;5000;2026-10-01 10:00:00
+u1/r9/huerfano.jpg;6000;2026-10-02 10:00:00
+_papelera/x.jpg;7000;2026-10-02 10:00:00
+EOF
+# id;bytes_original;bytes_actual;estado_archivo;host;via;ruta
+cat > "$BB/fotos.txt" <<'EOF'
+1;;;activa;cdn.test;clave;u1/r1/a.jpg
+2;2000;2000;activa;cdn.test;clave;u1/r1/b.jpg
+3;2999;;activa;cdn.test;clave;u1/r1/c.jpg
+4;4000;;activa;cdn.test;clave;u1/r1/d.jpg
+5;;;activa;media.gustagua.com;url;legacy/foto%201.jpg?v=2
+6;;;activa;cdn.test;clave;u1/r8/falta.jpg
+7;;;activa;viejo.example.com;url;otra/ruta.jpg
+8;;;recomprimida;cdn.test;clave;u1/r1/a.jpg
+EOF
+SAL="$(R2_HOSTS=media.gustagua.com SALIDA="$BB/o1" bash scripts/r2/backfill-bytes.sh "$BB/inv.csv" "$BB/fotos.txt" 2>&1)"; cod=$?
+[ "$cod" = 0 ] && ok "backfill-bytes.sh (dry-run) sale con 0" || mal "backfill-bytes.sh salió $cod" "$SAL"
+tiene "inventario: 7 objetos (28000 bytes)" "backfill: total del inventario"
+tiene "con fila de foto activa: 5 objetos (15000 bytes)" "backfill: objetos con fila"
+tiene "sin fila de foto activa (huérfanos, _papelera/, otras): 2 objetos (13000 bytes)" "backfill: objetos sin fila (con el total, suman el inventario)"
+tiene "fotos_vinculadas_activas: 7" "backfill: fotos activas (la recomprimida no entra)"
+tiene "a completar: 3 (10000 bytes)" "backfill: a completar (incluye la URL con %20 y ?query)"
+tiene "ya cargadas (nada que hacer): 1" "backfill: ya cargada"
+tiene "no se tocan, ver backfill-distintos.txt): 1" "backfill: bytes distintos del inventario no se pisan"
+tiene "sin objeto en el inventario (no se tocan, ver backfill-sin-objeto.txt): 1" "backfill: foto sin objeto"
+tiene "con URL de otro host (no se cruzan): 1" "backfill: URL de otro host"
+tiene "fotos_recomprimidas (no se tocan): 1" "backfill: la recomprimida no se toca"
+tiene "bytes_original que sumaría la base tras el backfill: 14999" "backfill: control esperado"
+tiene "MODO DRY-RUN: no se escribió nada" "backfill: por defecto es dry-run"
+[ "$(cat "$BB/o1/plan-backfill-bytes.txt")" = "$(printf '1;1000\n4;4000\n5;5000')" ] && ok "backfill: el plan completa solo lo que falta" || mal "plan del backfill" "$(cat "$BB/o1/plan-backfill-bytes.txt")"
+[ "$(cat "$BB/o1/backfill-distintos.txt")" = "3;2999;;3000" ] && ok "backfill: lista la foto con bytes distintos" || mal "backfill-distintos.txt" "$(cat "$BB/o1/backfill-distintos.txt")"
+SAL="$(SALIDA="$BB/o1b" bash scripts/r2/backfill-bytes.sh "$BB/inv.csv" "$BB/fotos.txt" 2>&1)"
+tiene "AVISO: R2_HOSTS sin definir" "backfill: sin R2_HOSTS avisa"
+tiene "a completar: 2 (5000 bytes)" "backfill: sin R2_HOSTS no cruza las fotos que solo tienen URL"
+# segunda corrida: la base ya tiene lo que el plan cargó
+cat > "$BB/fotos2.txt" <<'EOF'
+1;1000;1000;activa;cdn.test;clave;u1/r1/a.jpg
+2;2000;2000;activa;cdn.test;clave;u1/r1/b.jpg
+3;2999;;activa;cdn.test;clave;u1/r1/c.jpg
+4;4000;4000;activa;cdn.test;clave;u1/r1/d.jpg
+5;5000;5000;activa;media.gustagua.com;url;legacy/foto%201.jpg?v=2
+6;;;activa;cdn.test;clave;u1/r8/falta.jpg
+7;;;activa;viejo.example.com;url;otra/ruta.jpg
+8;;;recomprimida;cdn.test;clave;u1/r1/a.jpg
+EOF
+SAL="$(R2_HOSTS=media.gustagua.com SALIDA="$BB/o2" bash scripts/r2/backfill-bytes.sh "$BB/inv.csv" "$BB/fotos2.txt" 2>&1)"
+tiene "a completar: 0 (0 bytes)" "backfill: la segunda corrida no tiene nada que completar"
+tiene "ya cargadas (nada que hacer): 4" "backfill: la segunda corrida ve todo cargado"
+tiene "bytes_original que sumaría la base tras el backfill: 14999" "backfill: el control esperado no cambia en la segunda corrida"
+[ ! -s "$BB/o2/plan-backfill-bytes.txt" ] && ok "backfill: el plan de la segunda corrida está vacío" || mal "plan de la segunda corrida" "$(cat "$BB/o2/plan-backfill-bytes.txt")"
+# formato del SQL Editor (encabezado y comillas) e inventario vacío
+{ echo linea; sed 's/^\(.*\)$/"\1"/' "$BB/fotos.txt"; } > "$BB/fotos-csv.txt"
+SAL="$(R2_HOSTS=media.gustagua.com SALIDA="$BB/o3" bash scripts/r2/backfill-bytes.sh "$BB/inv.csv" "$BB/fotos-csv.txt" 2>&1)"
+tiene "a completar: 3 (10000 bytes)" "backfill: acepta el CSV exportado del SQL Editor"
+: > "$BB/vacio.csv"
+SAL="$(SALIDA="$BB/o3" bash scripts/r2/backfill-bytes.sh "$BB/vacio.csv" "$BB/fotos.txt" 2>&1)"; cod=$?
+[ "$cod" = 0 ] && tiene "a completar: 0 (0 bytes)" "backfill: con el inventario vacío no completa nada" || mal "inventario vacío salió $cod" "$SAL"
+SAL="$(bash scripts/r2/backfill-bytes.sh --nada "$BB/inv.csv" "$BB/fotos.txt" 2>&1)"; cod=$?
+[ "$cod" = 2 ] && ok "backfill: una opción desconocida falla" || mal "opción desconocida salió $cod" "$SAL"
+SAL="$(SALIDA="$BB/o3" bash scripts/r2/backfill-bytes.sh --aplicar "$BB/inv.csv" "$BB/fotos.txt" 2>&1)"; cod=$?
+[ "$cod" != 0 ] && ok "backfill: --aplicar exige R2_DB_URL" || mal "--aplicar sin R2_DB_URL no falló" "$SAL"
+# con un psql falso: las lecturas van en solo lectura, la escritura es una transacción acotada y la URL no se imprime
+cat > "$BB/bin/psql" <<EOF
+#!/usr/bin/env bash
+f=""; prev=""; for a in "\$@"; do [ "\$prev" = -f ] && f="\$a"; prev="\$a"; done
+case "\$f" in
+  *92_bytes_de_las_fotos*) echo "LECTURA PGOPTIONS=\${PGOPTIONS:-}" >> "$BB/psql.log"; cat "$BB/fotos.txt" ;;
+  *) if [ -n "\$f" ] && grep -q plan_bytes "\$f"; then echo "ESCRITURA PGOPTIONS=\${PGOPTIONS:-}" >> "$BB/psql.log"; cp "\$f" "$BB/aplicar.sql"; echo 3
+     else echo "LECTURA PGOPTIONS=\${PGOPTIONS:-}" >> "$BB/psql.log"; echo "\${BB_AHORA:-14999}"; fi ;;
+esac
+EOF
+chmod +x "$BB/bin/psql"
+bb() { PATH="$BB/bin:$PATH" R2_DB_URL="$URL_FALSA" R2_HOSTS=media.gustagua.com SALIDA="$BB/o4" "$@" bash scripts/r2/backfill-bytes.sh "$BB/inv.csv" 2>&1; }
+: > "$BB/psql.log"
+SAL="$(bb env)"; cod=$?
+[ "$cod" = 0 ] && ok "backfill: el dry-run con base (psql falso) sale con 0" || mal "dry-run con base salió $cod" "$SAL"
+if grep -q '^LECTURA PGOPTIONS=.*default_transaction_read_only=on' "$BB/psql.log" && ! grep -q ESCRITURA "$BB/psql.log"; then ok "backfill: el dry-run lee la base en solo lectura y no escribe"; else mal "backfill: el dry-run no fue de solo lectura" "$(cat "$BB/psql.log")"; fi
+: > "$BB/psql.log"
+SAL="$(PATH="$BB/bin:$PATH" R2_DB_URL="$URL_FALSA" R2_HOSTS=media.gustagua.com SALIDA="$BB/o4" bash scripts/r2/backfill-bytes.sh --aplicar "$BB/inv.csv" 2>&1)"; cod=$?
+[ "$cod" = 0 ] && ok "backfill: --aplicar sale con 0 cuando el control coincide" || mal "--aplicar salió $cod" "$SAL"
+tiene "filas completadas: 3 (de 3 en el plan)" "backfill: informa cuántas filas completó"
+tiene "el control coincide." "backfill: el control de la base coincide con el inventario"
+if printf '%s' "$SAL" | grep -q 'clave-secreta'; then mal "backfill: la cadena de conexión apareció en la salida"; else ok "backfill: la cadena de conexión no se imprime"; fi
+if grep -q '^ESCRITURA PGOPTIONS=$' "$BB/psql.log"; then ok "backfill: la escritura va en una sesión que no es de solo lectura"; else mal "backfill: sesión de escritura" "$(cat "$BB/psql.log")"; fi
+if grep -q '^BEGIN;' "$BB/aplicar.sql" && grep -q '^COMMIT;' "$BB/aplicar.sql" && grep -qx '1;1000' "$BB/aplicar.sql" && grep -q 'bytes_original IS NULL OR ri.bytes_actual IS NULL' "$BB/aplicar.sql" && grep -q "estado_archivo = 'activa'" "$BB/aplicar.sql"; then ok "backfill: una transacción, con el plan y solo sobre lo que sigue sin cargar"; else mal "backfill: SQL de la carga" "$(cat "$BB/aplicar.sql")"; fi
+SAL="$(PATH="$BB/bin:$PATH" BB_AHORA=123 R2_DB_URL="$URL_FALSA" R2_HOSTS=media.gustagua.com SALIDA="$BB/o4" bash scripts/r2/backfill-bytes.sh --aplicar "$BB/inv.csv" 2>&1)"; cod=$?
+[ "$cod" = 1 ] && tiene "EL CONTROL NO COINCIDE" "backfill: si el control no coincide, falla" || mal "control distinto salió $cod" "$SAL"
+
 # ---------------------------------------------------------------- consultas SQL contra la base del check (datos sintéticos, ROLLBACK)
 if ! command -v psql >/dev/null 2>&1 || ! psql -X -qAt -c 'select 1' >/dev/null 2>&1; then
   echo "# sin base alcanzable: se omiten las pruebas de las consultas SQL"
@@ -344,10 +441,10 @@ INSERT INTO pileteria.reportes (id, piscina_id, piletero_id, estado, observacion
   (8802, 9801, '00000000-0000-0000-0000-0000000098f1', 'malo',  'x',  '2020-03-25 12:00-03', '2020-03-25 13:00-03'),
   (8803, 9802, '00000000-0000-0000-0000-0000000098f1', 'bueno', NULL, '2020-03-30 10:00-03', '2020-04-01 10:00-03'),
   (8804, 9802, '00000000-0000-0000-0000-0000000098f1', 'bueno', NULL, now() - interval '2 days', now() - interval '2 days' + interval '3 hours');
-INSERT INTO pileteria.reporte_imagenes (id, reporte_id, url, created_at) OVERRIDING SYSTEM VALUE VALUES
-  (7801, 8801, 'https://media.test/a/1.jpg', '2026-10-15 12:00-03'),
-  (7802, 8801, 'https://media.test/a/2.jpg', '2026-10-15 12:00-03'),
-  (7803, 8802, 'https://old.test/z.jpg',     '2026-11-30 22:00-03');
+INSERT INTO pileteria.reporte_imagenes (id, reporte_id, url, bytes_original, bytes_actual, created_at) OVERRIDING SYSTEM VALUE VALUES
+  (7801, 8801, 'https://media.test/a/1.jpg', 1000, 1000, '2026-10-15 12:00-03'),
+  (7802, 8801, 'https://media.test/a/2.jpg', 2500, 2500, '2026-10-15 12:00-03'),
+  (7803, 8802, 'https://old.test/z.jpg',     NULL, NULL, '2026-11-30 22:00-03');
 INSERT INTO pileteria.reporte_imagenes (id, reporte_id, url, clave, created_at) OVERRIDING SYSTEM VALUE VALUES
   (7805, 8803, 'https://media.test/u1/rl/1_b.jpg', 'u1/rl/1_b.jpg', '2026-11-30 22:00-03');
 INSERT INTO pileteria.reporte_imagenes (id, reporte_id, url, estado_foto, foto_id, created_at) OVERRIDING SYSTEM VALUE VALUES
@@ -365,7 +462,7 @@ SQL
     echo 'ROLLBACK;'
   } > "$Q"
   OUT="$T/q.out"
-  if psql -X -qAt -v ON_ERROR_STOP=1 -f "$Q" > "$OUT" 2> "$T/q.err"; then ok "las 14 consultas corren en una transacción de solo lectura"; else mal "las consultas fallaron" "$(cat "$T/q.err")"; fi
+  if psql -X -qAt -v ON_ERROR_STOP=1 -f "$Q" > "$OUT" 2> "$T/q.err"; then ok "las 17 consultas corren en una transacción de solo lectura"; else mal "las consultas fallaron" "$(cat "$T/q.err")"; fi
   sec() { awk -v m="@@$1" '$0 == m { f = 1; next } /^@@/ { f = 0 } f' "$OUT"; }
   # igual "<sección>" "<esperado, líneas separadas por \n>" "<descripción>"
   igual() { local real; real="$(sec "$1")"; if [ "$real" = "$(printf '%b' "$2")" ]; then ok "$3"; else mal "$3" "esperado: $(printf '%b' "$2")"$'\n'"real: $real"; fi; }
@@ -381,7 +478,11 @@ SQL
   igual 10 'bueno|3\nmalo|1' "10: estado de la piscina por reporte"
   r11="$(sec 11)"
   if printf '%s' "$r11" | grep -qE '^02:00:00\|.*\|2 days\|0$'; then ok "11: retraso de sincronización"; else mal "11: retraso de sincronización" "$r11"; fi
-  igual 12 'pendiente|activa|1|0|0|0\nvinculada|activa|4|0|0|0' "12: estado de las fotos"
+  igual 12 'pendiente|activa|1|0|0|0\nvinculada|activa|4|2|3500|3500' "12: estado de las fotos (con los bytes registrados)"
+  igual 13 '2026-10|2|2|0|3500|3500\n2026-11|2|0|2|0|0\nTOTAL|4|2|2|3500|3500' "13: control de bytes por mes (las pendientes no cuentan; el total al final)"
+  r92="$(sec 92 | sort)"
+  esp92="$(printf '%s\n' '7801;1000;1000;activa;media.test;url;a/1.jpg' '7802;2500;2500;activa;media.test;url;a/2.jpg' '7803;;;activa;old.test;url;z.jpg' '7805;;;activa;media.test;clave;u1/rl/1_b.jpg' | sort)"
+  if [ "$r92" = "$esp92" ]; then ok "92: fotos vinculadas con su ruta y los bytes registrados (sin las pendientes)"; else mal "92: fotos con bytes" "esperado: $esp92"$'\n'"real: $r92"; fi
   igual 91 'u1/rl-vieja/1.jpg' "91: claves de las subidas sin vincular pasado el plazo de 3 días (no la de 2 días ni la vinculada)"
   r90="$(sec 90 | sort)"
   esp90="$(printf '%s\n' 'imagen;vinculada;activa;media.test;clave;u1/rl/1_b.jpg' 'imagen;vinculada;activa;media.test;url;a/1.jpg' 'imagen;vinculada;activa;media.test;url;a/2.jpg' 'imagen;vinculada;activa;old.test;url;z.jpg' 'subida;firmada;;media.test;clave;u1/rl/1_a.jpg' 'subida;firmada;;media.test;clave;u1/rl-vieja/1.jpg' 'subida;firmada;;media.test;clave;u1/rl-2d/1.jpg' 'subida;vinculada;;media.test;clave;u1/rl-vinc/1.jpg')"
@@ -396,6 +497,69 @@ SQL
   [ "$cod" = 0 ] && tiene "== 12 estado de las fotos" "consultas.sh corre contra la base con R2_DB_URL" || mal "consultas.sh contra la base salió $cod" "$SAL"
   SAL="$(R2_DB_URL="$URL_REAL" SALIDA="$T/out8" bash scripts/r2/reconciliar.sh "$INV2" 2>&1)"; cod=$?
   [ "$cod" = 0 ] && tiene "filas_en_la_base (reporte_imagenes)" "reconciliar.sh consulta la base con R2_DB_URL" || mal "reconciliar.sh contra la base salió $cod" "$SAL"
+
+  # backfill-bytes.sh --aplicar contra la base real (backend-supabase#67): datos de prueba CONFIRMADOS que se borran al terminar.
+  limpiar_bf() {
+    psql -X -q -v ON_ERROR_STOP=1 > /dev/null 2>&1 <<'SQL'
+DELETE FROM pileteria.reporte_imagenes WHERE id BETWEEN 7901 AND 7909;
+DELETE FROM pileteria.reportes WHERE id = 8901;
+DELETE FROM pileteria.piscinas WHERE id = 9901;
+DELETE FROM clients.cuentas WHERE id = '10000000-0000-0000-0000-0000000099f1';
+DELETE FROM worker.profiles WHERE id = '00000000-0000-0000-0000-0000000099f1';
+DELETE FROM auth.users WHERE id = '00000000-0000-0000-0000-0000000099f1';
+SQL
+  }
+  limpiar_bf
+  if psql -X -q -v ON_ERROR_STOP=1 > "$T/bf-fix.out" 2>&1 <<'SQL'
+INSERT INTO auth.users (id) VALUES ('00000000-0000-0000-0000-0000000099f1');
+INSERT INTO worker.profiles (id, nombre) VALUES ('00000000-0000-0000-0000-0000000099f1', 'PileteroBF');
+INSERT INTO clients.cuentas (id, nombre) VALUES ('10000000-0000-0000-0000-0000000099f1', 'Cuenta BF');
+INSERT INTO pileteria.piscinas (id, cuenta_id, nombre) OVERRIDING SYSTEM VALUE VALUES (9901, '10000000-0000-0000-0000-0000000099f1', 'Pisc 9901');
+INSERT INTO pileteria.reportes (id, piscina_id, piletero_id, estado, observaciones, realizado_en, created_at) OVERRIDING SYSTEM VALUE VALUES
+  (8901, 9901, '00000000-0000-0000-0000-0000000099f1', 'bueno', NULL, '2026-10-01 12:00-03', '2026-10-01 13:00-03');
+INSERT INTO pileteria.reporte_imagenes (id, reporte_id, url, clave, created_at) OVERRIDING SYSTEM VALUE VALUES
+  (7901, 8901, 'https://media.test/bf/a.jpg', 'bf/a.jpg', '2026-10-01 13:00-03'),
+  (7902, 8901, 'https://media.test/bf/b.jpg', 'bf/b.jpg', '2026-10-01 13:00-03'),
+  (7903, 8901, 'https://media.test/bf/c.jpg', 'bf/c.jpg', '2026-10-01 13:00-03'),
+  (7904, 8901, 'https://media.test/bf/sin-objeto.jpg', 'bf/sin-objeto.jpg', '2026-10-01 13:00-03');
+INSERT INTO pileteria.reporte_imagenes (id, reporte_id, url, clave, bytes_original, bytes_actual, created_at) OVERRIDING SYSTEM VALUE VALUES
+  (7905, 8901, 'https://media.test/bf/ya.jpg', 'bf/ya.jpg', 5000, 5000, '2026-10-01 13:00-03');
+INSERT INTO pileteria.reporte_imagenes (id, reporte_id, url, clave, estado_archivo, created_at) OVERRIDING SYSTEM VALUE VALUES
+  (7906, 8901, 'https://media.test/bf/recomprimida.jpg', 'bf/recomprimida.jpg', 'recomprimida', '2026-10-01 13:00-03');
+INSERT INTO pileteria.reporte_imagenes (id, reporte_id, url, estado_foto, foto_id, created_at) OVERRIDING SYSTEM VALUE VALUES
+  (7907, 8901, NULL, 'pendiente', '00000000-0000-4000-8000-0000000099f7', '2026-10-01 13:00-03');
+SQL
+  then
+    cat > "$BB/inv-real.csv" <<'EOF'
+bf/a.jpg;1111;2026-10-01 10:00:00
+bf/b.jpg;2222;2026-10-01 10:00:00
+bf/c.jpg;3333;2026-10-01 10:00:00
+bf/ya.jpg;5000;2026-10-01 10:00:00
+bf/recomprimida.jpg;40;2026-10-01 10:00:00
+bf/pendiente.jpg;50;2026-10-01 10:00:00
+EOF
+    # una de las fotos ya tiene un valor a medias: el backfill no lo pisa
+    psql -X -q -c "UPDATE pileteria.reporte_imagenes SET bytes_original = 3333 WHERE id = 7903" > /dev/null
+    bfr() { R2_DB_URL="$URL_REAL" SALIDA="$BB/o5" bash scripts/r2/backfill-bytes.sh "$@" "$BB/inv-real.csv" 2>&1; }
+    q() { psql -X -qAt -c "$1"; }
+    SAL="$(bfr)"; cod=$?
+    [ "$cod" = 0 ] && tiene "a completar: 3 (6666 bytes)" "backfill con la base real: el dry-run arma el plan (a, b y la mitad de c)" || mal "backfill dry-run con la base salió $cod" "$SAL"
+    [ "$(q "SELECT count(bytes_original) FROM pileteria.reporte_imagenes WHERE id BETWEEN 7901 AND 7907")" = 2 ] && ok "backfill con la base real: el dry-run no escribe" || mal "el dry-run escribió en la base"
+    SAL="$(bfr --aplicar)"; cod=$?
+    [ "$cod" = 0 ] && tiene "filas completadas: 3 (de 3 en el plan)" "backfill con la base real: --aplicar completa las filas" || mal "backfill --aplicar con la base salió $cod" "$SAL"
+    tiene "el control coincide." "backfill con la base real: el control de la base coincide"
+    [ "$(q "SELECT id || ':' || COALESCE(bytes_original::text, '-') || ':' || COALESCE(bytes_actual::text, '-') FROM pileteria.reporte_imagenes WHERE id BETWEEN 7901 AND 7907 ORDER BY id" | tr '\n' ' ')" = "7901:1111:1111 7902:2222:2222 7903:3333:3333 7904:-:- 7905:5000:5000 7906:-:- 7907:-:- " ] && ok "backfill con la base real: carga original y actual; no toca la foto sin objeto, la recomprimida ni la pendiente" || mal "bytes tras el backfill" "$(q "SELECT id, bytes_original, bytes_actual FROM pileteria.reporte_imagenes WHERE id BETWEEN 7901 AND 7907 ORDER BY id")"
+    SAL="$(bfr --aplicar)"; cod=$?
+    [ "$cod" = 0 ] && tiene "nada para cargar" "backfill con la base real: la segunda corrida no cambia nada" || mal "segunda corrida con la base salió $cod" "$SAL"
+    [ "$(q "SELECT count(*) FROM pileteria.reporte_imagenes WHERE id BETWEEN 7901 AND 7907 AND bytes_original IS NOT NULL")" = 4 ] && ok "backfill con la base real: tras la segunda corrida siguen las mismas 4 filas cargadas" || mal "la segunda corrida cambió filas"
+    # el control de la consulta 13 (fila TOTAL) suma lo mismo que el script
+    TOT="$(psql -X -qAt -f scripts/r2/sql/13_control_bytes_por_mes.sql | grep '^TOTAL|' | cut -d'|' -f5)"
+    ESP="$(q "SELECT COALESCE(sum(bytes_original), 0) FROM pileteria.reporte_imagenes WHERE estado_foto = 'vinculada'")"
+    [ "$TOT" = "$ESP" ] && ok "la consulta de control (fila TOTAL) suma los bytes cargados" || mal "consulta 13: TOTAL=$TOT, suma=$ESP"
+  else
+    mal "no se pudieron cargar los datos de prueba del backfill" "$(cat "$T/bf-fix.out")"
+  fi
+  limpiar_bf
 fi
 
 echo "1..$n"
