@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pruebas de los scripts de medición de R2 (scripts/r2/, README ahí): análisis del inventario, cruce de huérfanos, `inventario.sh` y
+# Pruebas de los scripts de medición de R2 (scripts/r2/, README ahí): análisis del inventario, cruce de huérfanos, limpieza de huérfanos, `inventario.sh` y
 # `consultas.sh` (con un rclone y un psql falsos, sin red ni credenciales) y las consultas SQL contra la base de $PG* (la del check).
 # Todo es de solo lectura: las consultas corren en una transacción READ ONLY sobre datos sintéticos que se deshacen (ROLLBACK).
 set -uo pipefail
@@ -158,7 +158,7 @@ tiene "filas_sin_objeto: 0" "con R2_PREFIJO el cruce no marca filas sin objeto"
 SAL="$(PATH="$T/bin:$PATH" SALIDA="$T/out4" bash scripts/r2/inventario.sh 2>&1)"; cod=$?
 [ "$cod" != 0 ] && ok "inventario.sh exige R2_BUCKET" || mal "inventario.sh sin R2_BUCKET no falló" "$SAL"
 # Guardas estáticas: ningún script de scripts/r2 puede escribir en el bucket ni llevar un secreto.
-if grep -nE 'rclone +(copy|copyto|sync|move|moveto|delete|deletefile|purge|rmdirs|rmdir|mkdir|rcat|mount|touch|cleanup|settier|bisync|serve)' scripts/r2/*.sh; then mal "un script de scripts/r2 llama a un comando de rclone que escribe"; else ok "ningún script de scripts/r2 llama a un comando de rclone que escriba"; fi
+if grep -nE 'rclone +(copy|copyto|sync|move|moveto|delete|deletefile|purge|rmdirs|rmdir|mkdir|rcat|mount|touch|cleanup|settier|bisync|serve)' $(ls scripts/r2/*.sh | grep -v limpiar-huerfanos.sh); then mal "un script de scripts/r2 llama a un comando de rclone que escribe"; else ok "ningún script de scripts/r2 llama a un comando de rclone que escriba"; fi
 if grep -rniE 'secret_access_key *=|access_key_id *=|service_role *=|eyJ[A-Za-z0-9_-]{20,}|postgres(ql)?://[^ ]*:[^ @]+@' scripts/r2/; then mal "scripts/r2 parece llevar un secreto"; else ok "scripts/r2 no lleva secretos"; fi
 if grep -hvE '^\s*--' scripts/r2/sql/*.sql | tr 'A-Z' 'a-z' | grep -E '\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|vacuum|call|execute)\b'; then mal "una consulta de scripts/r2/sql no es de solo lectura"; else ok "las consultas de scripts/r2/sql son de solo lectura (sin DML ni DDL)"; fi
 
@@ -182,6 +182,118 @@ SAL="$(PATH="$T/bin:$PATH" bash scripts/r2/consultas.sh 2>&1)"; cod=$?
 : > "$T/psql.log"
 PATH="$T/bin:$PATH" R2_DB_URL="$URL_FALSA" R2_AHORA='2026-12-21 12:00:00' SALIDA="$T/out6" bash scripts/r2/reconciliar.sh "$INV2" > "$T/rec.out" 2>&1
 if grep -q '^PGOPTIONS: .*default_transaction_read_only=on' "$T/psql.log" && ! grep -q 'clave-secreta' "$T/rec.out"; then ok "reconciliar.sh consulta la base en solo lectura y sin imprimir la URL"; else mal "reconciliar.sh: sesión no de solo lectura o URL impresa" "$(cat "$T/psql.log")"; fi
+
+
+# ---------------------------------------------------------------- limpieza de huérfanos (limpiar-huerfanos.sh, backend-supabase#26)
+# Es el único script de scripts/r2 que puede escribir en el bucket, y solo con «rclone copyto» (respaldo) y «rclone deletefile».
+if grep -nE 'rclone +(copy|sync|move|moveto|delete|purge|rmdirs|rmdir|mkdir|rcat|mount|touch|cleanup|settier|bisync|serve)( |$)' scripts/r2/limpiar-huerfanos.sh; then mal "limpiar-huerfanos.sh llama a un comando de rclone que no debería"; else ok "limpiar-huerfanos.sh solo usa copyto y deletefile para escribir"; fi
+if [ "$(grep -cE 'rclone +deletefile' scripts/r2/limpiar-huerfanos.sh)" = 1 ] && grep -E 'rclone +deletefile' scripts/r2/limpiar-huerfanos.sh | grep -q 'if rclone deletefile'; then ok "deletefile aparece una sola vez, en el bloque de borrado"; else mal "deletefile se usa fuera del bloque de borrado"; fi
+LB="$T/lb"; mkdir -p "$LB/bin" "$LB/bucket"
+NOW='2026-12-21 12:00:00'
+# ruta;bytes;fecha  (ahora = 21/12 12:00: 7 días = 14/12 12:00; 3 días = 18/12 12:00)
+cat > "$LB/inv.csv" <<'EOF'
+u1/r1/k1.jpg;11;2026-10-01 10:00:00
+u1/r2/huerfano.jpg;12;2026-10-02 10:00:00
+u1/r2/reciente.jpg;13;2026-12-20 10:00:00
+u1/r2/seis-dias.jpg;14;2026-12-15 12:00:00
+u1/r3/vuelo-viejo.jpg;15;2026-12-10 10:00:00
+u1/r3/vuelo-2dias.jpg;16;2026-12-19 10:00:00
+u1/r3/vuelo-no-listado.jpg;17;2026-12-01 10:00:00
+u1/r3/vuelo-listado-reciente.jpg;18;2026-12-20 10:00:00
+u1/r3/vinculada.jpg;19;2026-10-03 10:00:00
+legacy/viejo.jpg;20;2026-10-04 10:00:00
+_papelera/u1/p.jpg;21;2026-10-05 10:00:00
+EOF
+cat > "$LB/claves.txt" <<'EOF'
+imagen;vinculada;activa;cdn.test;clave;u1/r1/k1.jpg
+imagen;vinculada;activa;media.gustagua.com;url;legacy/viejo.jpg
+subida;firmada;;cdn.test;clave;u1/r3/vuelo-viejo.jpg
+subida;firmada;;cdn.test;clave;u1/r3/vuelo-2dias.jpg
+subida;firmada;;cdn.test;clave;u1/r3/vuelo-no-listado.jpg
+subida;firmada;;cdn.test;clave;u1/r3/vuelo-listado-reciente.jpg
+subida;vinculada;;cdn.test;clave;u1/r3/vinculada.jpg
+EOF
+# lo que la base lista como huérfano a los 3 días (incluye, a propósito, cosas que no pueden entrar al plan: una con fila, una vinculada, una reciente en R2)
+printf '%s\n' u1/r3/vuelo-viejo.jpg u1/r3/vuelo-listado-reciente.jpg u1/r1/k1.jpg u1/r3/vinculada.jpg > "$LB/subidas.txt"
+esperado_plan="sin-registro;u1/r2/huerfano.jpg;12;2026-10-02 10:00:00
+subida-sin-vincular;u1/r3/vuelo-viejo.jpg;15;2026-12-10 10:00:00"
+# informe: sin tocar nada
+cat > "$LB/bin/rclone" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$LB/rclone-informe.log"; exit 9
+EOF
+chmod +x "$LB/bin/rclone"
+SAL="$(PATH="$LB/bin:$PATH" R2_HOSTS=media.gustagua.com R2_AHORA="$NOW" SALIDA="$LB/o1" bash scripts/r2/limpiar-huerfanos.sh "$LB/inv.csv" "$LB/claves.txt" "$LB/subidas.txt" 2>&1)"; cod=$?
+[ "$cod" = 0 ] && ok "limpiar-huerfanos.sh (informe) sale con 0" || mal "limpiar-huerfanos.sh salió $cod" "$SAL"
+tiene "sin-registro: 1 objetos" "informe: un objeto sin registro"
+tiene "subida-sin-vincular: 1 objetos" "informe: una subida sin vincular"
+tiene "total: 2 objetos" "informe: el plan tiene 2 objetos"
+tiene "MODO INFORME: no se borró nada" "informe: dice que no borró nada"
+[ "$(cat "$LB/o1/plan-limpieza.txt")" = "$esperado_plan" ] && ok "sin falsos positivos: el plan solo tiene los 2 huérfanos reales (nada con fila, vinculado, reciente, de menos de 7 días ni de _papelera/)" || mal "plan distinto del esperado" "$(cat "$LB/o1/plan-limpieza.txt")"
+[ ! -e "$LB/rclone-informe.log" ] && ok "el informe no llama a rclone" || mal "el informe llamó a rclone" "$(cat "$LB/rclone-informe.log")"
+SAL="$(R2_AHORA="$NOW" SALIDA="$LB/o1b" bash scripts/r2/limpiar-huerfanos.sh "$LB/inv.csv" "$LB/claves.txt" 2>&1)"
+tiene "AVISO: sin subidas-huerfanas.txt" "sin la lista de subidas avisa que no las considera"
+tiene "total: 1 objetos" "sin la lista de subidas solo informa lo sin registro"
+SAL="$(R2_DIAS_RECIENTE=3 R2_AHORA="$NOW" SALIDA="$LB/o1" bash scripts/r2/limpiar-huerfanos.sh "$LB/inv.csv" "$LB/claves.txt" 2>&1)"; cod=$?
+[ "$cod" = 2 ] && ok "no deja bajar el mínimo de 7 días para lo sin registro" || mal "R2_DIAS_RECIENTE=3 no falló ($cod)" "$SAL"
+SAL="$(R2_DIAS_SUBIDAS=2 R2_AHORA="$NOW" SALIDA="$LB/o1" bash scripts/r2/limpiar-huerfanos.sh "$LB/inv.csv" "$LB/claves.txt" 2>&1)"; cod=$?
+[ "$cod" = 2 ] && ok "no deja bajar el plazo de 3 días de las subidas" || mal "R2_DIAS_SUBIDAS=2 no falló ($cod)" "$SAL"
+SAL="$(SALIDA="$LB/o1" bash scripts/r2/limpiar-huerfanos.sh --borrar 2>&1)"; cod=$?
+[ "$cod" = 2 ] && ok "--borrar sin --respaldo no hace nada" || mal "--borrar sin respaldo salió $cod" "$SAL"
+
+# borrado, con un bucket de mentira (carpeta), un rclone que lo opera y un psql que devuelve las listas
+rm -rf "$LB/bucket"; mkdir -p "$LB/bucket"
+while IFS=';' read -r ruta bytes fecha; do mkdir -p "$LB/bucket/$(dirname "$ruta")"; head -c "$bytes" /dev/zero > "$LB/bucket/$ruta"; done < "$LB/inv.csv"
+cat > "$LB/bin/rclone" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$LB/rclone.log"
+B="$LB/bucket"
+case "\$1" in
+  size) echo "Total objects: 11" ;;
+  lsf) while IFS=';' read -r r b f; do [ -f "\$B/\$r" ] && echo "\$r;\$b;\$f"; done < "$LB/inv.csv" ;;
+  copyto) r="\${2#r2w:bucket-falso/}"; [ -f "\$B/\$r" ] || exit 1
+          if [ "\$r" = "\${FALLAR_COPIA:-}" ]; then head -c 3 "\$B/\$r" > "\$3"; else cp "\$B/\$r" "\$3"; fi ;;
+  deletefile) r="\${2#r2w:bucket-falso/}"; rm -f "\$B/\$r" ;;
+  *) echo "comando no permitido: \$1" >&2; exit 9 ;;
+esac
+EOF
+cat > "$LB/bin/psql" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *90_claves_db*) cat "$LB/claves.txt" ;;
+  *91_subidas_huerfanas*) echo "ARGS: \$*" >> "$LB/psql91.log"; cat "$LB/subidas.txt" ;;
+esac
+EOF
+chmod +x "$LB/bin/rclone" "$LB/bin/psql"
+borrar() { PATH="$LB/bin:$PATH" R2_REMOTO=r2w R2_BUCKET=bucket-falso R2_DB_URL=postgresql://x@h/db R2_HOSTS=media.gustagua.com R2_AHORA="$NOW" SALIDA="$LB/o2" "$@" bash scripts/r2/limpiar-huerfanos.sh --borrar --respaldo "$LB/respaldo" 2>&1; }
+existe() { [ -f "$LB/bucket/$1" ]; }
+SAL="$(borrar env)"; cod=$?
+[ "$cod" = 4 ] && ok "--borrar sin R2_CONFIRMO_BORRAR muestra el plan y no borra" || mal "sin confirmación salió $cod" "$SAL"
+tiene "total: 2 objetos" "--borrar muestra el plan antes de pedir la confirmación"
+SAL="$(borrar env R2_CONFIRMO_BORRAR=5)"; cod=$?
+[ "$cod" = 4 ] && ok "una confirmación que no coincide con el plan no borra" || mal "confirmación errónea salió $cod" "$SAL"
+SAL="$(borrar env R2_CONFIRMO_BORRAR=2 R2_BORRAR_TOPE=1)"; cod=$?
+[ "$cod" = 3 ] && ok "un plan mayor que el tope no borra nada" || mal "tope: salió $cod" "$SAL"
+if existe u1/r2/huerfano.jpg && existe u1/r3/vuelo-viejo.jpg; then ok "hasta acá no se borró nada del bucket"; else mal "se borró algo sin autorización completa"; fi
+grep -q 'dias=3' "$LB/psql91.log" && ok "la limpieza pide a la base las subidas huérfanas con el plazo de 3 días" || mal "la consulta 91 no recibió dias=3" "$(cat "$LB/psql91.log" 2>/dev/null)"
+SAL="$(borrar env R2_CONFIRMO_BORRAR=2 FALLAR_COPIA=u1/r3/vuelo-viejo.jpg)"; cod=$?
+[ "$cod" = 0 ] && ok "--borrar con confirmación sale con 0 (un respaldo falla a propósito)" || mal "--borrar salió $cod" "$SAL"
+if ! existe u1/r2/huerfano.jpg; then ok "borra el huérfano sin registro"; else mal "el huérfano sin registro sigue en el bucket"; fi
+if existe u1/r3/vuelo-viejo.jpg; then ok "si el respaldo falla (tamaño distinto), no borra ese objeto"; else mal "borró un objeto sin respaldo verificado"; fi
+for k in u1/r1/k1.jpg u1/r2/reciente.jpg u1/r2/seis-dias.jpg u1/r3/vuelo-2dias.jpg u1/r3/vuelo-no-listado.jpg u1/r3/vuelo-listado-reciente.jpg u1/r3/vinculada.jpg legacy/viejo.jpg _papelera/u1/p.jpg; do
+  if existe "$k"; then ok "no toca $k"; else mal "borró $k, que no es huérfano"; fi
+done
+[ "$(wc -c < "$LB/respaldo/u1/r2/huerfano.jpg")" = 12 ] && ok "el respaldo del borrado tiene el objeto completo" || mal "falta el respaldo del huérfano"
+[ ! -e "$LB/respaldo/u1/r3/vuelo-viejo.jpg" ] && ok "un respaldo incompleto se descarta" || mal "quedó un respaldo incompleto"
+LOGB="$LB/o2/limpieza-huerfanos.log"
+if grep -q ';borrado;sin-registro;u1/r2/huerfano.jpg;12;2026-10-02 10:00:00$' "$LOGB" && grep -q ';omitido-respaldo-fallido;subida-sin-vincular;u1/r3/vuelo-viejo.jpg;15;' "$LOGB"; then ok "registra lo borrado y lo omitido"; else mal "registro de la limpieza" "$(cat "$LOGB" 2>/dev/null)"; fi
+SAL="$(borrar env R2_CONFIRMO_BORRAR=1)"; cod=$?
+[ "$cod" = 0 ] && ok "segunda corrida (sin el fallo): borra el que faltaba" || mal "segunda corrida salió $cod" "$SAL"
+if ! existe u1/r3/vuelo-viejo.jpg; then ok "la segunda corrida retoma lo que quedó"; else mal "vuelo-viejo.jpg sigue en el bucket"; fi
+SAL="$(borrar env R2_CONFIRMO_BORRAR=0)"; cod=$?
+if [ "$cod" = 0 ]; then tiene "nada para borrar" "tercera corrida: ya no hay nada para borrar"; else mal "tercera corrida salió $cod" "$SAL"; fi
+if grep -E '^(copyto|deletefile) ' "$LB/rclone.log" | grep -vE '^(copyto|deletefile) r2w:bucket-falso/' >/dev/null; then mal "limpiar-huerfanos.sh tocó algo fuera del bucket indicado"; else ok "solo escribe en el bucket indicado"; fi
+if grep -vE '^(size|lsf|copyto|deletefile) ' "$LB/rclone.log"; then mal "limpiar-huerfanos.sh llamó a un comando de rclone inesperado"; else ok "usa solo size, lsf, copyto y deletefile"; fi
 
 # ---------------------------------------------------------------- consultas SQL contra la base del check (datos sintéticos, ROLLBACK)
 if ! command -v psql >/dev/null 2>&1 || ! psql -X -qAt -c 'select 1' >/dev/null 2>&1; then
@@ -214,13 +326,18 @@ INSERT INTO pileteria.reporte_imagenes (id, reporte_id, url, estado_foto, foto_i
   (7804, 8803, NULL, 'pendiente', '00000000-0000-4000-8000-0000000098f4', '2026-11-30 22:00-03');
 INSERT INTO pileteria.fotos_subidas (piletero_id, foto_id, reporte_local_id, clave, url, tipo, bytes_declarados, estado) VALUES
   ('00000000-0000-0000-0000-0000000098f1', '00000000-0000-4000-8000-0000000098f9', 'rl', 'u1/rl/1_a.jpg', 'https://media.test/u1/rl/1_a.jpg', 'image/jpeg', 1000, 'firmada');
+INSERT INTO pileteria.fotos_subidas (piletero_id, foto_id, reporte_local_id, clave, url, tipo, bytes_declarados, estado, creada_en) VALUES
+  ('00000000-0000-0000-0000-0000000098f1', '00000000-0000-4000-8000-0000000098fa', 'rl-vieja', 'u1/rl-vieja/1.jpg', 'https://media.test/u1/rl-vieja/1.jpg', 'image/jpeg', 1000, 'firmada', now() - interval '5 days'),
+  ('00000000-0000-0000-0000-0000000098f1', '00000000-0000-4000-8000-0000000098fb', 'rl-2d', 'u1/rl-2d/1.jpg', 'https://media.test/u1/rl-2d/1.jpg', 'image/jpeg', 1000, 'firmada', now() - interval '2 days'),
+  ('00000000-0000-0000-0000-0000000098f1', '00000000-0000-4000-8000-0000000098fc', 'rl-vinc', 'u1/rl-vinc/1.jpg', 'https://media.test/u1/rl-vinc/1.jpg', 'image/jpeg', 1000, 'vinculada', now() - interval '9 days');
 SET TRANSACTION READ ONLY;
+\set dias 3
 SQL
     for f in scripts/r2/sql/*.sql; do echo "\\echo @@$(basename "$f" .sql | cut -d_ -f1)"; echo "\\i $f"; done
     echo 'ROLLBACK;'
   } > "$Q"
   OUT="$T/q.out"
-  if psql -X -qAt -v ON_ERROR_STOP=1 -f "$Q" > "$OUT" 2> "$T/q.err"; then ok "las 13 consultas corren en una transacción de solo lectura"; else mal "las consultas fallaron" "$(cat "$T/q.err")"; fi
+  if psql -X -qAt -v ON_ERROR_STOP=1 -f "$Q" > "$OUT" 2> "$T/q.err"; then ok "las 14 consultas corren en una transacción de solo lectura"; else mal "las consultas fallaron" "$(cat "$T/q.err")"; fi
   sec() { awk -v m="@@$1" '$0 == m { f = 1; next } /^@@/ { f = 0 } f' "$OUT"; }
   # igual "<sección>" "<esperado, líneas separadas por \n>" "<descripción>"
   igual() { local real; real="$(sec "$1")"; if [ "$real" = "$(printf '%b' "$2")" ]; then ok "$3"; else mal "$3" "esperado: $(printf '%b' "$2")"$'\n'"real: $real"; fi; }
@@ -237,8 +354,9 @@ SQL
   r11="$(sec 11)"
   if printf '%s' "$r11" | grep -qE '^02:00:00\|.*\|2 days\|0$'; then ok "11: retraso de sincronización"; else mal "11: retraso de sincronización" "$r11"; fi
   igual 12 'pendiente|activa|1|0|0|0\nvinculada|activa|4|0|0|0' "12: estado de las fotos"
+  igual 91 'u1/rl-vieja/1.jpg' "91: claves de las subidas sin vincular pasado el plazo de 3 días (no la de 2 días ni la vinculada)"
   r90="$(sec 90 | sort)"
-  esp90="$(printf '%s\n' 'imagen;vinculada;activa;media.test;clave;u1/rl/1_b.jpg' 'imagen;vinculada;activa;media.test;url;a/1.jpg' 'imagen;vinculada;activa;media.test;url;a/2.jpg' 'imagen;vinculada;activa;old.test;url;z.jpg' 'subida;firmada;;media.test;clave;u1/rl/1_a.jpg')"
+  esp90="$(printf '%s\n' 'imagen;vinculada;activa;media.test;clave;u1/rl/1_b.jpg' 'imagen;vinculada;activa;media.test;url;a/1.jpg' 'imagen;vinculada;activa;media.test;url;a/2.jpg' 'imagen;vinculada;activa;old.test;url;z.jpg' 'subida;firmada;;media.test;clave;u1/rl/1_a.jpg' 'subida;firmada;;media.test;clave;u1/rl-vieja/1.jpg' 'subida;firmada;;media.test;clave;u1/rl-2d/1.jpg' 'subida;vinculada;;media.test;clave;u1/rl-vinc/1.jpg')"
   if [ "$r90" = "$(printf '%s\n' "$esp90" | grep -v '^$' | sort)" ]; then ok "90: claves de la base para el cruce (clave o ruta de la URL; sin las pendientes)"; else mal "90: claves de la base" "esperado: $esp90"$'\n'"real: $r90"; fi
   # lo que la consulta 90 produce es lo que reconciliar.sh sabe leer
   sec 90 > "$T/claves-sql.txt"

@@ -69,7 +69,7 @@ Una fila por `(piletero_id, foto_id)`: `reporte_local_id`, `clave`, `url`, `tipo
 
 **Llegue primero la que llegue**: el reporte (`submit_reporte_v2`) declara los ids de sus fotos y no las espera. Si la foto ya estaba subida, el disparador la vincula en el acto; si se sube después, `confirmar` la vincula. Un candado por piletero hace que los dos caminos, si corren a la vez, no se pierdan.
 
-**Plazo de la limpieza (R2-09 / #26)**: una foto subida y sin vincular no es huérfana antes del plazo (su reporte puede tardar días: el teléfono no se abrió o el reporte necesita atención). `fotos_subidas_huerfanas` usa **30 días** por defecto, el que propone el informe de sincronización; el número se confirma con #26, que lo pasa como parámetro.
+**Plazo de la limpieza (R2-09 / #26)**: una foto subida y sin vincular no es huérfana antes del plazo (su reporte puede tardar días: el teléfono no se abrió o el reporte necesita atención). `fotos_subidas_huerfanas` usa **30 días** por defecto, el que propone el informe de sincronización; el número se confirma con #26, que lo pasa como parámetro: Cristian decidió **3 días** el 21/12/2026 (la limpieza, `scripts/r2/limpiar-huerfanos.sh`, ya lo pasa; el valor por defecto de la función cambia en #74).
 
 ## Variables de entorno de la versión 3
 

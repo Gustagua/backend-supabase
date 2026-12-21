@@ -14,7 +14,7 @@ if [ "${CI_SIN_COMPOSE:-}" = "1" ]; then
   deno test --allow-env supabase/functions/
   # Scripts del pipeline de despliegue (guarda de migraciones destructivas, promoción, historial remoto): ver docs/deploy.md.
   bash scripts/test-pipeline-despliegue.sh
-  # Scripts de medición de R2 (scripts/r2/, solo lectura): análisis, cruce de huérfanos y consultas SQL con datos sintéticos.
+  # Scripts de medición de R2 (scripts/r2/, solo lectura) y limpieza de huérfanos (informe por defecto; borrado con salvaguardas, probado con un bucket falso): análisis, cruce, plan de limpieza y consultas SQL con datos sintéticos.
   bash scripts/test-r2.sh
   # Informe y alerta de crecimiento de R2 (scripts/r2/crecimiento.ts): sin red, con un fetch falso.
   deno test --allow-env scripts/r2/

@@ -78,9 +78,50 @@ Qué dice:
 - **Filas de la base sin objeto en R2**: fotos vinculadas, no archivadas, cuya clave no está en el inventario. Las pendientes y descartadas (sin objeto por diseño) y las archivadas no cuentan.
 - Las fotos con URL de otro host y cuántas son (Q10).
 
-Salida en `$SALIDA`: `huerfanos-candidatos.txt`, `en-r2-sin-fila.txt`, `en-vuelo-o-recientes.txt`, `filas-sin-objeto.txt` y `fotos-en-otros-hosts.txt`. Una lista de candidatos **no es una orden de borrar**: la limpieza es otro issue, con salvaguardas y la decisión de Cristian.
+Salida en `$SALIDA`: `huerfanos-candidatos.txt`, `en-r2-sin-fila.txt`, `en-vuelo-o-recientes.txt`, `filas-sin-objeto.txt` y `fotos-en-otros-hosts.txt`. Una lista de candidatos **no es una orden de borrar**: la limpieza es `limpiar-huerfanos.sh` (sección siguiente), con salvaguardas y la decisión de Cristian.
 
 Límites: la hora del inventario es la que informa `rclone` (el margen de «reciente» es de días, así que un desfase de zona horaria no cambia el resultado); las claves con caracteres codificados en la URL (`%xx`) no se decodifican, y las claves de `sign-upload` no los llevan.
+
+## Limpieza de huérfanos (informe por defecto)
+
+`limpiar-huerfanos.sh` arma el **plan de limpieza** de objetos huérfanos de R2 y, solo si se lo piden con `--borrar`, los borra con respaldo y registro. **Sin el flag es un informe: no escribe en el bucket ni en la base.**
+
+```sh
+# Informe (lo normal): con las listas del cruce, o con R2_DB_URL para consultar la base en solo lectura
+R2_HOSTS=<dominio público de R2> R2_DB_URL='postgresql://…' bash scripts/r2/limpiar-huerfanos.sh
+# …o sin cadena de conexión: inventario, claves (sql/90) y subidas huérfanas (sql/91, con dias=3) exportadas del SQL Editor
+bash scripts/r2/limpiar-huerfanos.sh r2-salida/r2-inventario.csv claves.csv subidas-huerfanas.csv
+```
+
+Qué entra al plan (nada más), con la fecha del objeto en R2:
+
+| Clase | Qué es | Edad mínima |
+|---|---|---|
+| `sin-registro` | Objeto sin fila en `reporte_imagenes` (por clave ni por URL) y sin subida registrada en `fotos_subidas`. | **más de 7 días** (`R2_DIAS_RECIENTE`; el piso es 7: antes puede estar en vuelo entre el PUT y el reporte) |
+| `subida-sin-vincular` | Objeto de una subida registrada (firmada o subida) que `pileteria.fotos_subidas_huerfanas` lista como huérfana. | **más de 3 días** (`R2_DIAS_SUBIDAS`; decisión de Cristian del 21/12/2026, «3 días, alto flujo»; el piso es 3) |
+
+**Nunca** entran: objetos con fila en la base (las fotos migradas del sistema viejo, GMG, tienen fila: no se tocan), subidas ya vinculadas o descartadas, subidas cuyo reporte ya existe, objetos más nuevos que la edad mínima, ni lo que está en `_papelera/` (`R2_IGNORAR_PREFIJOS`). El plan queda en `$SALIDA/plan-limpieza.txt` (`clase;ruta;bytes;fecha`; lleva ids de usuarios: no lo pegues en un issue ni en un chat).
+
+### Borrar (solo cuando Cristian lo confirme)
+
+El borrado real **no está activado**: necesita el OK de Cristian (y el respaldo). Cuando lo dé, se corre a mano, con un remoto de `rclone` **con permiso de escritura** (`R2_REMOTO`, un token distinto del de lectura de la medición):
+
+```sh
+R2_REMOTO=r2-escritura R2_BUCKET=<bucket> R2_DB_URL='postgresql://…' \
+  bash scripts/r2/limpiar-huerfanos.sh --borrar --respaldo /ruta/a/respaldo              # muestra el plan y sale con 4
+R2_REMOTO=r2-escritura R2_BUCKET=<bucket> R2_DB_URL='postgresql://…' R2_CONFIRMO_BORRAR=<n> \
+  bash scripts/r2/limpiar-huerfanos.sh --borrar --respaldo /ruta/a/respaldo              # borra los <n> del plan
+```
+
+Salvaguardas (todas a la vez):
+
+- `--borrar` explícito y `--respaldo <carpeta>`: cada objeto se copia ahí y se verifica su tamaño **antes** de borrarlo; si el respaldo falla, ese objeto no se borra.
+- Mide el bucket y consulta la base **en el momento** (no usa listas viejas) y `R2_CONFIRMO_BORRAR` tiene que ser la cantidad del plan que se acaba de mostrar; si no coincide, no borra.
+- `R2_BORRAR_TOPE` (default 200 objetos por corrida): si el plan lo supera, no borra nada.
+- Los plazos mínimos (7 y 3 días) no se pueden bajar; una ruta vacía, absoluta o con `..` nunca se toca.
+- Solo usa `rclone copyto` y `rclone deletefile`, y solo dentro del bucket indicado. Es seguro repetirlo: lo que ya no está no vuelve a entrar al plan y lo que falló se retoma.
+
+**Registro de lo borrado**: `$SALIDA/limpieza-huerfanos.log`, una línea por objeto: `fecha;resultado;clase;ruta;bytes;fecha-del-objeto` con resultado `borrado`, `omitido-respaldo-fallido`, `omitido-ruta-invalida` o `error-borrado`. No cambia la base: los estados `huerfana` y `borrada` de `fotos_subidas` quedan para cuando se active el borrado.
 
 ## Alerta de crecimiento del bucket (informe mensual y umbral)
 
