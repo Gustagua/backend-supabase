@@ -14,12 +14,12 @@ INSERT INTO auth.users (id) VALUES
   ('00000000-0000-0000-0000-0000000074b3'), ('00000000-0000-0000-0000-0000000074c1'), ('00000000-0000-0000-0000-0000000074c2'),
   ('00000000-0000-0000-0000-0000000074d1'), ('00000000-0000-0000-0000-0000000074e1'), ('00000000-0000-0000-0000-0000000074c3');
 INSERT INTO worker.profiles (id, nombre, apellido, telefono) VALUES
-  ('00000000-0000-0000-0000-0000000074a1', 'Admin', 'A', '1'),
-  ('00000000-0000-0000-0000-0000000074b1', 'Sup1', 'S', '2'), ('00000000-0000-0000-0000-0000000074b2', 'Sup2', 'S', '3'),
-  ('00000000-0000-0000-0000-0000000074b3', 'Sup3', 'S', '4'),
-  ('00000000-0000-0000-0000-0000000074c1', 'Pil1', 'Uno', '5'), ('00000000-0000-0000-0000-0000000074c2', 'Pil2', 'Dos', '6'),
-  ('00000000-0000-0000-0000-0000000074d1', 'Dual', 'D', '7'), ('00000000-0000-0000-0000-0000000074e1', 'Gestor', 'G', '8'),
-  ('00000000-0000-0000-0000-0000000074c3', 'Pil3', 'Tres', '9');
+  ('00000000-0000-0000-0000-0000000074a1', 'Admin', 'A', '111111'),
+  ('00000000-0000-0000-0000-0000000074b1', 'Sup1', 'S', '222222'), ('00000000-0000-0000-0000-0000000074b2', 'Sup2', 'S', '333333'),
+  ('00000000-0000-0000-0000-0000000074b3', 'Sup3', 'S', '444444'),
+  ('00000000-0000-0000-0000-0000000074c1', 'Pil1', 'Uno', '555555'), ('00000000-0000-0000-0000-0000000074c2', 'Pil2', 'Dos', '666666'),
+  ('00000000-0000-0000-0000-0000000074d1', 'Dual', 'D', '777777'), ('00000000-0000-0000-0000-0000000074e1', 'Gestor', 'G', '888888'),
+  ('00000000-0000-0000-0000-0000000074c3', 'Pil3', 'Tres', '999999');
 INSERT INTO worker.user_roles (user_id, role_id)
   SELECT u.id::uuid, r.id FROM (VALUES
     ('00000000-0000-0000-0000-0000000074a1', 'admin'),
@@ -62,12 +62,12 @@ SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000074b1', true);
 SELECT lives_ok(
   $$SELECT public.update_worker_profile('00000000-0000-0000-0000-0000000074c1',
-    '{"nombre":"Nuevo","telefono":"555","activo":false,"apellido":"Hack"}'::jsonb)$$,
+    '{"nombre":"Nuevo","telefono":"5551234","activo":false,"apellido":"Hack"}'::jsonb)$$,
   'supervisor edita a un piletero de su cuenta');
 RESET ROLE;
 SELECT is((SELECT nombre || '|' || telefono || '|' || activo::text || '|' || apellido FROM worker.profiles
            WHERE id = '00000000-0000-0000-0000-0000000074c1'),
-  'Nuevo|555|false|Uno', 'cambió nombre, teléfono y activo; el apellido no (el supervisor no lo edita)');
+  'Nuevo|5551234|false|Uno', 'cambió nombre, teléfono y activo; el apellido no (el supervisor no lo edita)');
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000074b1', true);
