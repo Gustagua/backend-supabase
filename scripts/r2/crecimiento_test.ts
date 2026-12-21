@@ -10,7 +10,7 @@ import {
   parsearDias,
   parsearUmbral,
   resumir,
-  UMBRAL_GB_PROVISORIO,
+  UMBRAL_GB,
 } from './crecimiento.ts';
 
 const GB = 1_000_000_000;
@@ -51,11 +51,12 @@ function fetchFalso(cf: () => Response) {
   return { f, llamadas };
 }
 
-Deno.test('parsearUmbral: vacío es el provisorio; un valor lo fija; coma decimal; inválido falla', () => {
-  assertEquals(parsearUmbral(undefined), { gb: UMBRAL_GB_PROVISORIO, provisorio: true });
-  assertEquals(parsearUmbral('  '), { gb: UMBRAL_GB_PROVISORIO, provisorio: true });
-  assertEquals(parsearUmbral('25'), { gb: 25, provisorio: false });
-  assertEquals(parsearUmbral('7,5'), { gb: 7.5, provisorio: false });
+Deno.test('parsearUmbral: vacío es UMBRAL_GB (8); un valor lo fija; coma decimal; inválido falla', () => {
+  assertEquals(UMBRAL_GB, 8);
+  assertEquals(parsearUmbral(undefined), { gb: UMBRAL_GB });
+  assertEquals(parsearUmbral('  '), { gb: UMBRAL_GB });
+  assertEquals(parsearUmbral('25'), { gb: 25 });
+  assertEquals(parsearUmbral('7,5'), { gb: 7.5 });
   for (const malo of ['0', '-3', 'abc', 'NaN', 'Infinity']) {
     assertThrows(() => parsearUmbral(malo), Error, 'R2_UMBRAL_GB');
   }
@@ -100,16 +101,16 @@ Deno.test('resumir: sin datos falla con una pista; con una sola muestra los día
 
 Deno.test('evaluar: el umbral se supera solo con más GB que el umbral', () => {
   const r = resumir(extraerMuestras(respuesta([fila('2026-12-20T00:00:00Z', 5, 8 * GB)])));
-  assertEquals(evaluar(r, { gb: 8, provisorio: false }).superado, false);
-  assertEquals(evaluar(r, { gb: 7.99, provisorio: false }).superado, true);
-  assertEquals(evaluar(r, { gb: 16, provisorio: false }).porcentaje, 50);
+  assertEquals(evaluar(r, { gb: 8 }).superado, false);
+  assertEquals(evaluar(r, { gb: 7.99 }).superado, true);
+  assertEquals(evaluar(r, { gb: 16 }).porcentaje, 50);
 });
 
 Deno.test('formatearInforme: GB y objetos de hoy y de hace N días, crecimiento y estado', () => {
   const r = resumir(
     extraerMuestras(respuesta([fila('2026-12-20T00:00:00Z', 5200, 5 * GB, 0.2 * GB), fila('2026-11-20T00:00:00Z', 4000, 4 * GB)]))
   );
-  const umbral = { gb: 10, provisorio: false };
+  const umbral = { gb: 10 };
   const t = formatearInforme('fotos', r, umbral, evaluar(r, umbral));
   assertStringIncludes(t, 'bucket fotos');
   assertStringIncludes(t, 'almacenamiento_actual: 5.20 GB');
@@ -118,16 +119,14 @@ Deno.test('formatearInforme: GB y objetos de hoy y de hace N días, crecimiento 
   assertStringIncludes(t, 'crecimiento: +1.20 GB (+30.00 %), +1.200 objetos en 30 días');
   assertStringIncludes(t, 'umbral: 10.00 GB — usado 52.00 %');
   assertStringIncludes(t, 'estado: ok');
-  assert(!t.includes('PROVISORIO'));
-  const tp = formatearInforme('fotos', r, { gb: 8, provisorio: true }, evaluar(r, { gb: 8, provisorio: true }));
-  assertStringIncludes(tp, 'PROVISORIO');
+  assert(!t.toLowerCase().includes('provisori'));
 });
 
 Deno.test('mensajeAlerta: dice qué pasa y qué hacer', () => {
   const r = resumir(extraerMuestras(respuesta([fila('2026-12-20T00:00:00Z', 5, 9 * GB)])));
-  const t = mensajeAlerta('fotos', r, { gb: 8, provisorio: true });
+  const t = mensajeAlerta('fotos', r, { gb: 8 });
   assertStringIncludes(t, 'supera el umbral de 8.00 GB');
-  assertStringIncludes(t, 'valor provisorio');
+  assert(!t.toLowerCase().includes('provisori'));
   assertStringIncludes(t, 'Qué hacer');
 });
 
@@ -162,7 +161,7 @@ Deno.test('ejecutar --solo-alerta: sin superar el umbral no imprime nada', async
   assertEquals(salida, []);
 });
 
-Deno.test('ejecutar: al superar el umbral (provisorio) sale 1, avisa a Sentry y no filtra secretos', async () => {
+Deno.test('ejecutar: al superar el umbral por defecto sale 1, avisa a Sentry y no filtra secretos', async () => {
   const { f, llamadas } = fetchFalso(() => JSON_OK(respuesta([fila('2026-12-20T00:00:00Z', 9000, 9 * GB), fila('2026-11-21T00:00:00Z', 8000, 7 * GB)])));
   const salida: string[] = [];
   const cod = await ejecutar(
@@ -173,7 +172,7 @@ Deno.test('ejecutar: al superar el umbral (provisorio) sale 1, avisa a Sentry y 
   assertEquals(cod, 1);
   const texto = salida.join('\n');
   assertStringIncludes(texto, 'ALERTA');
-  assertStringIncludes(texto, 'PROVISORIO');
+  assert(!texto.toLowerCase().includes('provisori'));
   assertStringIncludes(texto, 'alerta enviada a Sentry');
   const sentry = llamadas.find((l) => l.url.startsWith('https://sentry.example.com/api/42/envelope/'));
   assert(sentry, 'tiene que llamar a Sentry');
@@ -193,7 +192,7 @@ Deno.test('ejecutar: umbral superado sin DSN sigue siendo alerta (código 1)', a
   assertEquals(cod, 1);
   assertEquals(llamadas.length, 1);
   assertStringIncludes(salida.join('\n'), 'alerta no enviada a Sentry');
-  assert(!salida.join('\n').includes('PROVISORIO'));
+  assert(!salida.join('\n').toLowerCase().includes('provisori'));
 });
 
 Deno.test('ejecutar: configuración faltante o inválida sale 2 sin llamar a nadie', async () => {
