@@ -46,6 +46,17 @@ tiene "9.0 MB objetos=2 aaaaaaaa" "top de usuarios, con el id recortado a 8 cara
 no_tiene "aaaaaaaa-0000" "el top de usuarios no muestra el id entero por defecto"
 SAL="$(R2_IDS_COMPLETOS=1 SALIDA="$T/out1" bash scripts/r2/analizar-inventario.sh "$INV" 2>&1)"
 tiene "aaaaaaaa-0000-0000-0000-000000000001" "R2_IDS_COMPLETOS=1 muestra el id entero"
+# Claves v3 (reportes/<id>/…): el usuario es el segundo segmento, no «reportes».
+cat > "$T/inv-v3.csv" <<'EOF'
+reportes/cccccccc-0000-0000-0000-000000000003/rl1/f1.jpg;2097152;2026-12-01 10:00:00
+reportes/cccccccc-0000-0000-0000-000000000003/rl2/f2.jpg;1048576;2026-12-02 10:00:00
+reportes/dddddddd-0000-0000-0000-000000000004/rl3/f3.jpg;1048576;2026-12-03 10:00:00
+_papelera/reportes/dddddddd-0000-0000-0000-000000000004/rl4/f4.jpg;1048576;2026-12-03 11:00:00
+EOF
+SAL="$(SALIDA="$T/out1v3" bash scripts/r2/analizar-inventario.sh "$T/inv-v3.csv" 2>&1)"
+tiene "3.0 MB objetos=2 cccccccc" "claves v3: el top agrupa por el id del usuario y no por «reportes»"
+tiene "2.0 MB objetos=2 dddddddd" "claves v3: lo de _papelera/ cuenta para su usuario"
+no_tiene "objetos=4 reportes" "claves v3: no hay un «usuario» llamado reportes"
 : > "$T/vacio.csv"
 SAL="$(SALIDA="$T/out1" bash scripts/r2/analizar-inventario.sh "$T/vacio.csv" 2>&1)"; cod=$?
 [ "$cod" = 0 ] && tiene "objetos: 0" "un inventario vacío no rompe" || mal "inventario vacío: salió $cod" "$SAL"
@@ -127,6 +138,23 @@ SAL="$(PATH="$T/bin:$PATH" R2_BUCKET=bucket-falso SALIDA="$T/out4" bash scripts/
 tiene "tamano_total: 13.50 MB" "inventario.sh muestra el análisis"
 [ -s "$T/out4/resumen-inventario.txt" ] && ok "inventario.sh guarda el resumen" || mal "falta resumen-inventario.txt"
 if grep -qvE '^(size|lsf) ' "$T/rclone.log"; then mal "inventario.sh llamó a rclone con algo que no es size ni lsf" "$(cat "$T/rclone.log")"; else ok "inventario.sh usa solo «rclone size» y «rclone lsf»"; fi
+# Con prefijo, rclone lista rutas relativas: el CSV tiene que llevar la clave completa (la de la base) y el cruce no marcar todo como huérfano.
+cat > "$T/bin/rclone" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$T/rclone.log"
+case "\$1" in
+  size) echo "Total objects: 2 (2)" ;;
+  lsf) printf '%s\n' 'uu/rl/f1.jpg;1000;2026-10-01 10:00:00' 'uu/rl/f2.jpg;2000;2026-10-01 10:00:00' ;;
+  *) exit 9 ;;
+esac
+EOF
+SAL="$(PATH="$T/bin:$PATH" R2_BUCKET=b R2_PREFIJO=/reportes/ SALIDA="$T/out4p" bash scripts/r2/inventario.sh 2>&1)"; cod=$?
+[ "$cod" = 0 ] && ok "inventario.sh con R2_PREFIJO sale con 0" || mal "inventario.sh con prefijo salió $cod" "$SAL"
+if [ "$(cut -d';' -f1 "$T/out4p/r2-inventario.csv" | tr '\n' ' ')" = "reportes/uu/rl/f1.jpg reportes/uu/rl/f2.jpg " ]; then ok "con R2_PREFIJO el CSV lleva la clave completa"; else mal "R2_PREFIJO: rutas del CSV" "$(cat "$T/out4p/r2-inventario.csv")"; fi
+printf '%s\n' 'imagen;vinculada;activa;cdn.test;clave;reportes/uu/rl/f1.jpg' 'imagen;vinculada;activa;cdn.test;clave;reportes/uu/rl/f2.jpg' > "$T/claves-pref2.txt"
+SAL="$(R2_AHORA='2026-12-21 12:00:00' SALIDA="$T/out4p" bash scripts/r2/reconciliar.sh "$T/out4p/r2-inventario.csv" "$T/claves-pref2.txt" 2>&1)"
+tiene "total: 0 (0.0 MB)" "con R2_PREFIJO el cruce no marca objetos como huérfanos"
+tiene "filas_sin_objeto: 0" "con R2_PREFIJO el cruce no marca filas sin objeto"
 SAL="$(PATH="$T/bin:$PATH" SALIDA="$T/out4" bash scripts/r2/inventario.sh 2>&1)"; cod=$?
 [ "$cod" != 0 ] && ok "inventario.sh exige R2_BUCKET" || mal "inventario.sh sin R2_BUCKET no falló" "$SAL"
 # Guardas estáticas: ningún script de scripts/r2 puede escribir en el bucket ni llevar un secreto.

@@ -58,6 +58,9 @@ awk -F';' -v lim="$((UMBRAL_MB * 1048576))" '$2 > lim { n++; b += $2; print $1 "
   END { printf "cantidad=%d MB=%.1f (lista en %s)\n", n, b / 1048576, g }' g="$GRANDES" "$T/ok.csv"
 [ -f "$GRANDES" ] || : > "$GRANDES"
 
-echo; echo "== Top 10 usuarios por MB (primer segmento de la clave = id del piletero) =="
-awk -F';' -v completo="${R2_IDS_COMPLETOS:-0}" '{ n = split($1, p, "/"); u = (n > 1) ? p[1] : "(raiz)"; if (completo != 1) u = substr(u, 1, 8); c[u]++; b[u] += $2 }
+echo; echo "== Top 10 usuarios por MB (id del piletero en la clave: reportes/<id>/… o <id>/…) =="
+awk -F';' -v completo="${R2_IDS_COMPLETOS:-0}" '{ r = $1; sub(/^_papelera\//, "", r); n = split(r, p, "/")
+    # Claves v3: reportes/<id>/<reporte>/<foto>.<ext>; claves anteriores: <id>/<reporte>/<archivo>.
+    if (p[1] == "reportes" && n > 2) u = p[2]; else u = (n > 1) ? p[1] : "(raiz)"
+    if (completo != 1) u = substr(u, 1, 8); c[u]++; b[u] += $2 }
   END { for (u in c) printf "%.1f MB objetos=%d %s\n", b[u] / 1048576, c[u], u }' "$T/ok.csv" | sort -rn | head -10

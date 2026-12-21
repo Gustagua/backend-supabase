@@ -22,7 +22,7 @@ Con un token de solo lectura, ni un error de tipeo puede modificar el bucket.
 R2_BUCKET=<bucket> bash scripts/r2/inventario.sh
 ```
 
-Variables: `R2_BUCKET` (obligatoria), `R2_REMOTO` (default `r2`), `R2_PREFIJO` (inventariar solo un prefijo) y `SALIDA` (default `./r2-salida`).
+Variables: `R2_BUCKET` (obligatoria), `R2_REMOTO` (default `r2`), `R2_PREFIJO` (inventariar solo un prefijo, p. ej. `reportes`; el CSV lleva la clave completa) y `SALIDA` (default `./r2-salida`).
 
 Deja `r2-salida/r2-inventario.csv` (ruta;bytes;fecha-hora por objeto) y `resumen-inventario.txt`. El resumen trae:
 
@@ -30,7 +30,7 @@ Deja `r2-salida/r2-inventario.csv` (ruta;bytes;fecha-hora por objeto) y `resumen
 - MB por mes de subida (fecha de modificación del objeto), con barras;
 - MB por tipo de archivo (extensión) y por mes y tipo;
 - objetos de más de 5 MB (`UMBRAL_MB` lo cambia; la lista queda en `objetos-mayores-5mb.txt`);
-- top 10 de usuarios por MB (primer segmento de la clave = id del piletero; se muestran los 8 primeros caracteres, `R2_IDS_COMPLETOS=1` muestra el id entero).
+- top 10 de usuarios por MB (el id del piletero en la clave: `reportes/<id>/…` en las subidas v3, `<id>/…` en las anteriores; se muestran los 8 primeros caracteres, `R2_IDS_COMPLETOS=1` muestra el id entero).
 
 `analizar-inventario.sh [csv]` repite el análisis sobre un CSV ya bajado, sin tocar el bucket. Si no tenés `rclone`, el panel de Cloudflare (R2 → bucket → *Metrics*) da el tamaño y la cantidad de objetos.
 
