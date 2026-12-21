@@ -7,7 +7,7 @@
 #
 # Qué necesita (de Cristian, en Configuración del repo → Actions; nunca en el repo):
 #   Secrets:   CF_ACCOUNT_ID, CF_API_TOKEN (token con «Account Analytics: Read»), R2_BUCKET, SENTRY_DSN (opcional)
-#   Variables: R2_UMBRAL_GB (el umbral; sin ella rige el provisorio de 8 GB), SENTRY_ENVIRONMENT (opcional)
+#   Variables: R2_UMBRAL_GB (el umbral; sin ella rige el umbral de 8 GB), SENTRY_ENVIRONMENT (opcional)
 # Mientras falten CF_ACCOUNT_ID, CF_API_TOKEN o R2_BUCKET el job avisa (::warning::) y termina en verde sin consultar nada.
 name: r2-crecimiento
 

@@ -15,8 +15,8 @@
 //   CF_ACCOUNT_ID    id de la cuenta de Cloudflare (obligatoria)
 //   CF_API_TOKEN     token de API con el permiso «Account Analytics: Read» (obligatoria; solo lectura)
 //   R2_BUCKET        nombre del bucket de fotos (obligatoria)
-//   R2_UMBRAL_GB     umbral de alerta en GB (1 GB = 1.000.000.000 bytes). Lo fija Cristian: mientras no lo defina rige un valor
-//                    PROVISORIO (UMBRAL_GB_PROVISORIO, 80 % de la capa gratuita de 10 GB de R2) y el informe lo dice.
+//   R2_UMBRAL_GB     umbral de alerta en GB (1 GB = 1.000.000.000 bytes). Sin definirla rige UMBRAL_GB (8 GB, definitivo: el 80 %
+//                    de los 10 GB gratis de R2 Standard, decisión de Cristian del 21/12/2026). Se puede cambiar con la variable.
 //   R2_DIAS_INFORME  ventana del informe en días (1 a 31, default 30)
 //   SENTRY_DSN, SENTRY_ENVIRONMENT, SENTRY_RELEASE   opcionales: adónde mandar la alerta (misma configuración que las Edge Functions)
 //
@@ -24,8 +24,8 @@
 import { createReporter } from '../../supabase/functions/_shared/error-reporter.ts';
 
 export const ENDPOINT_GRAPHQL = 'https://api.cloudflare.com/client/v4/graphql';
-/** Valor provisorio hasta que Cristian defina el umbral: 80 % de los 10 GB-mes gratis de R2 Standard. */
-export const UMBRAL_GB_PROVISORIO = 8;
+/** Umbral por defecto (definitivo, decisión de Cristian 21/12/2026): 80 % de los 10 GB-mes gratis de R2 Standard. */
+export const UMBRAL_GB = 8;
 export const DIAS_INFORME_DEFAULT = 30;
 export const DIAS_INFORME_MAX = 31;
 const BYTES_POR_GB = 1_000_000_000;
@@ -64,23 +64,21 @@ export interface Resumen {
 
 export interface Umbral {
   gb: number;
-  /** true si es el valor por defecto porque nadie definió R2_UMBRAL_GB. */
-  provisorio: boolean;
 }
 
 export class ErrorDeConfiguracion extends Error {}
 
 export const aGb = (bytes: number): number => bytes / BYTES_POR_GB;
 
-/** `R2_UMBRAL_GB` -> umbral. Vacío: el provisorio. Acepta coma decimal («8,5»). */
+/** `R2_UMBRAL_GB` -> umbral. Vacío: `UMBRAL_GB`. Acepta coma decimal («8,5»). */
 export function parsearUmbral(crudo: string | undefined | null): Umbral {
   const t = (crudo ?? '').trim();
-  if (t === '') return { gb: UMBRAL_GB_PROVISORIO, provisorio: true };
+  if (t === '') return { gb: UMBRAL_GB };
   const n = Number(t.replace(',', '.'));
   if (!Number.isFinite(n) || n <= 0) {
     throw new ErrorDeConfiguracion(`R2_UMBRAL_GB tiene que ser un número de GB mayor que 0 (recibido: «${t}»).`);
   }
-  return { gb: n, provisorio: false };
+  return { gb: n };
 }
 
 /** `R2_DIAS_INFORME` -> días (entero de 1 a 31). Vacío: 30. */
@@ -164,8 +162,7 @@ const conSigno = (n: number, texto: string) => (n >= 0 ? `+${texto}` : `-${texto
 export function mensajeAlerta(bucket: string, resumen: Resumen, umbral: Umbral): string {
   const gb = aGb(resumen.actual.bytes);
   return (
-    `El bucket de R2 «${bucket}» ocupa ${f2(gb)} GB (${entero(resumen.actual.objetos)} objetos) y supera el umbral de ${f2(umbral.gb)} GB` +
-    `${umbral.provisorio ? ' (valor provisorio: Cristian todavía no definió R2_UMBRAL_GB)' : ''}. ` +
+    `El bucket de R2 «${bucket}» ocupa ${f2(gb)} GB (${entero(resumen.actual.objetos)} objetos) y supera el umbral de ${f2(umbral.gb)} GB. ` +
     'Qué hacer: revisar el crecimiento con scripts/r2/inventario.sh y la política de retención de fotos (docs/ciclo-archivo-fotos.md); ' +
     'si el umbral ya no es el que se quiere, definir R2_UMBRAL_GB.'
   );
@@ -185,9 +182,7 @@ export function formatearInforme(bucket: string, resumen: Resumen, umbral: Umbra
   L.push(`objetos_actual: ${entero(actual.objetos)}`);
   L.push(`hace_${dias}_dias (${inicial.fecha}): ${f2(gb0)} GB, ${entero(inicial.objetos)} objetos`);
   L.push(`crecimiento: ${conSigno(dGb, f2(Math.abs(dGb)))} GB (${pct}), ${conSigno(dObj, entero(Math.abs(dObj)))} objetos en ${dias} días`);
-  L.push(
-    `umbral: ${f2(umbral.gb)} GB${umbral.provisorio ? ' (PROVISORIO: lo define Cristian con R2_UMBRAL_GB)' : ''} — usado ${f2(evaluacion.porcentaje)} %`
-  );
+  L.push(`umbral: ${f2(umbral.gb)} GB — usado ${f2(evaluacion.porcentaje)} %`);
   L.push(evaluacion.superado ? `ALERTA: ${mensajeAlerta(bucket, resumen, umbral)}` : 'estado: ok (por debajo del umbral)');
   return L.join('\n');
 }
@@ -289,7 +284,6 @@ export async function ejecutar(args: string[], env: Entorno, deps: Dependencias 
         extra: {
           gb: Number(aGb(resumen.actual.bytes).toFixed(3)),
           umbral_gb: umbral.gb,
-          umbral_provisorio: umbral.provisorio,
           objetos: resumen.actual.objetos,
         },
       });
