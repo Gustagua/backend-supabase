@@ -49,6 +49,31 @@ Las funciones reportan sus errores a Sentry con `_shared/error-reporter.ts` (`re
 
 ---
 
+## Validación de entradas y CORS (G-30)
+
+**Validación.** Toda función con cuerpo lo valida con un esquema [zod](https://zod.dev) (`npm:zod`, versión fijada) antes de usarlo; nada se castea con `as`. Los helpers están en `_shared/validation.ts` (`leerCuerpo`, `leerJson`, `validar`) y el esquema de cada función en su `schema.ts` (o `validate.ts` / `domain/`). Un cuerpo que no es JSON, que no es un objeto o que no cumple el esquema da **400** con el mensaje del primer problema, en español y con el campo: `{ "success": false, "error": "recipient_id: tiene que ser un UUID" }` (cada función conserva el formato de error que ya tenía: `{success,error}`, `{error,code}`). Los campos desconocidos se ignoran. **Excepción documentada** (decisión del orquestador, 21/12/2026, por coherencia con el contrato de sync y el ADR-007): `sign-read` y `sign-upload` v3 siguen respondiendo **422** `valor_fuera_de_rango` con `{codigo, mensaje, reintentable}` (`docs-organizacion/docs/contrato-sync.md` §4); el 400 vale para las demás funciones. El motor de sync clasifica por ese `codigo`.
+
+| Función | Cuerpo validado |
+|---|---|
+| `create-worker` | `validate.ts` (email, password, nombre, roles, cuentas) |
+| `exchange-worker-token` | `{ workerToken }` |
+| `issue-worker-token` | `{ device_label? }` (opcional) |
+| `notifications-inbox` | `POST /read`: `{ id }` o `{ ids }`; `GET`: `limit` y `offset` |
+| `notify` | `/notify`, `/template`, `/batch` (`notify/schema.ts`) |
+| `notify-ingreso` | el cuerpo del trigger de ingresos |
+| `submit-reporte` | el reporte con sus mediciones, tareas, ítems e imágenes |
+| `sign-upload` | v1/v2: `files`/`filename`, `report_id`, `content_type`; v3: `domain/upload_v3.ts` |
+| `sign-read` | `{ id }` |
+| `check-overdue-tasks`, `check-overdue-visits` | no leen cuerpo |
+
+**CORS.** Solo los navegadores aplican CORS: las apps nativas y el servidor no mandan `Origin`. Por eso solo las webs necesitan `Access-Control-Allow-Origin`, y la respuesta lo lleva **únicamente** si el `Origin` está en la lista del secret `CORS_ALLOWED_ORIGINS` (orígenes completos separados por coma, sin ruta: `https://panel.ejemplo.com,http://localhost:8080`). Sin el secret no se habilita ningún origen; el comodín `*` se ignora. Cada función envuelve su handler con `conCors(...)` (`_shared/cors.ts`), que quita el `Allow-Origin` que ponga el código y agrega `Vary: Origin`. El valor es uno por ambiente (sin dominios de preview); lo carga Cristian o infra con su OK antes de promover, y el dominio del panel sale de Cloudflare Pages. Cargarlo en cada proyecto de Supabase **antes de promover** (ver `docs/deploy.md`); en local, `supabase secrets` o `supabase/functions/.env`:
+
+```bash
+supabase secrets set CORS_ALLOWED_ORIGINS=https://<web de supervisores>
+```
+
+---
+
 ## 🔒 Autenticación servidor-a-servidor
 
 `notify`, `notify-ingreso`, `check-overdue-tasks` y `check-overdue-visits` **solo las invoca el servidor**

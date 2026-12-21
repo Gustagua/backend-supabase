@@ -17,9 +17,12 @@
 
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { reportError } from '../_shared/error-reporter.ts';
+import { conCors } from '../_shared/cors.ts';
+import { leerCuerpo } from '../_shared/validation.ts';
+import { issueSchema } from './schema.ts';
 
+// Sin `Access-Control-Allow-Origin`: lo pone `conCors` según CORS_ALLOWED_ORIGINS (G-30).
 const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
@@ -110,17 +113,13 @@ async function authenticateRequest(req: Request): Promise<AuthenticatedUser> {
   return { id: user.id, jwt };
 }
 
-interface IssueRequestBody {
-  device_label?: string;
-}
-
 interface IssueResponse {
   workerToken: string;
   expiresAt: string; // ISO 8601
   tokenId: string;
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(conCors(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -134,10 +133,11 @@ Deno.serve(async (req: Request) => {
     const user = await authenticateRequest(req);
 
     // 2. Parsear body (opcional)
-    const body = (await req.json().catch(() => ({}))) as IssueRequestBody;
-    const deviceLabel = typeof body.device_label === 'string'
-      ? body.device_label.slice(0, 100)
-      : null;
+    const cuerpo = await leerCuerpo(req, issueSchema, { opcional: true });
+    if (!cuerpo.ok) {
+      return errorResponse(cuerpo.error, 400);
+    }
+    const { deviceLabel } = cuerpo.value;
 
     // 3. Conectar como service role para escribir en public.worker_tokens
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
@@ -209,4 +209,4 @@ Deno.serve(async (req: Request) => {
     if (status >= 500) await reportError(error, { function: 'issue-worker-token', req });
     return errorResponse(message, status);
   }
-});
+}));

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Check del repo: tests Deno de las Edge Functions + tests de los scripts de despliegue, de medición de R2 y de entorno local + Postgres de Supabase desde cero + migraciones + pgTAP + lint + prueba de copia/restauración; hace `down -v` antes y después.
+# Check del repo: tests Deno de las Edge Functions + tests de los scripts de despliegue y de medición de R2 (y de su alerta de crecimiento) y de entorno local + Postgres de Supabase desde cero + migraciones + pgTAP + lint + prueba de copia/restauración; hace `down -v` antes y después.
 # Desde la raíz: bash bin/check.sh   (con la cola de la PC: docker-slot.sh backend-supabase -- bash bin/check.sh)
 #
 # Modo CI (CI_SIN_COMPOSE=1, lo fija .forgejo/workflows/ci.yml): el job ya corre dentro de un contenedor con psql, pg_prove y deno,
@@ -16,6 +16,8 @@ if [ "${CI_SIN_COMPOSE:-}" = "1" ]; then
   bash scripts/test-pipeline-despliegue.sh
   # Scripts de medición de R2 (scripts/r2/, solo lectura): análisis, cruce de huérfanos y consultas SQL con datos sintéticos.
   bash scripts/test-r2.sh
+  # Informe y alerta de crecimiento de R2 (scripts/r2/crecimiento.ts): sin red, con un fetch falso.
+  deno test --allow-env scripts/r2/
   # Scripts de entorno local (usuario de debug, reset, notificación de prueba, alta de usuarios, secrets de FCM), con curl y supabase falsos.
   bash scripts/test-scripts-locales.sh
   # Copia de seguridad: copia real + restauración + rotación (necesita pg_dump 17; si el entorno trae uno más viejo se omite sola).
@@ -31,6 +33,7 @@ $C run --rm cli bash scripts/db-lint.sh
 $C run --rm deno test --allow-env supabase/functions/
 $C run --rm cli bash scripts/test-pipeline-despliegue.sh
 $C run --rm cli bash scripts/test-r2.sh
+$C run --rm deno test --allow-env scripts/r2/
 $C run --rm cli bash scripts/test-scripts-locales.sh
 # Va al final: escribe datos de prueba en la base y la vacía/restaura (la tira el `down -v` del trap). Imagen aparte (dockerfile.backup): cliente 17 + openssl.
 $C run --rm backup bash scripts/backup-prueba.sh

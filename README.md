@@ -69,7 +69,7 @@ Los reportes del motor de sincronización nuevo se envían con la RPC `pileteria
 
 ## Medición de R2 (solo lectura)
 
-Scripts para medir el tamaño de las fotos en R2, su crecimiento y los huérfanos (objetos sin fila y filas sin objeto), con consultas SQL de solo lectura y un `rclone` con token de solo lectura: [`scripts/r2/README.md`](./scripts/r2/README.md).
+Scripts para medir el tamaño de las fotos en R2, su crecimiento y los huérfanos (objetos sin fila y filas sin objeto), con consultas SQL de solo lectura y un `rclone` con token de solo lectura, más el informe mensual y la alerta de crecimiento del bucket (`scripts/r2/crecimiento.ts`, programada): [`scripts/r2/README.md`](./scripts/r2/README.md).
 
 ## Despliegue
 

@@ -198,3 +198,41 @@ Deno.test('validar: largos máximos', () => {
   assert.equal(validarCreateWorker({ ...base, nombre: 'x'.repeat(201) }).ok, false);
   assert.equal(validarCreateWorker({ ...base, telefono: 123 }).ok, false);
 });
+
+Deno.test('400 de payload inválido dice qué campo falla (mensaje en el cuerpo)', async () => {
+  const { handler } = armar('admin');
+  const mensaje = async (c: unknown) => ((await (await handler(post(c))).json()) as { error: string }).error;
+  assert.equal(await mensaje('no es json'), 'El cuerpo debe ser JSON válido');
+  assert.equal(await mensaje({ ...valido, email: 'sin-arroba' }), 'email: no es un email válido');
+  assert.equal(await mensaje({ ...valido, password: 'corta' }), `password: debe tener al menos ${PASSWORD_MIN} caracteres`);
+  assert.equal(await mensaje({ ...valido, roles: 'admin' }), 'roles: tiene que ser una lista');
+  assert.equal(await mensaje({ ...valido, cuentas: ['x'] }), 'cuentas.0: tiene que ser un UUID');
+  assert.match(await mensaje({ ...valido, roles: ['superusuario'] }), /^roles: Roles no permitidos: superusuario/);
+  assert.match(await mensaje([]), /^El cuerpo tiene que ser un objeto/);
+});
+
+Deno.test('CORS: solo un origen de CORS_ALLOWED_ORIGINS recibe Access-Control-Allow-Origin (G-30)', async () => {
+  const { handler } = armar('admin');
+  const previo = Deno.env.get('CORS_ALLOWED_ORIGINS');
+  Deno.env.set('CORS_ALLOWED_ORIGINS', 'https://panel.example');
+  try {
+    const conOrigen = (origin: string, method = 'POST') =>
+      new Request('http://localhost/functions/v1/create-worker', {
+        method,
+        headers: { Origin: origin, Authorization: 'Bearer jwt', 'Content-Type': 'application/json' },
+        body: method === 'POST' ? JSON.stringify(valido) : undefined,
+      });
+    const propio = await handler(conOrigen('https://panel.example'));
+    assert.equal(propio.headers.get('Access-Control-Allow-Origin'), 'https://panel.example');
+    const ajeno = await handler(conOrigen('https://malo.example'));
+    assert.equal(ajeno.status, 200, 'el origen ajeno no cambia la lógica, solo no recibe el permiso');
+    assert.equal(ajeno.headers.get('Access-Control-Allow-Origin'), null);
+    const preflightAjeno = await handler(conOrigen('https://malo.example', 'OPTIONS'));
+    assert.equal(preflightAjeno.headers.get('Access-Control-Allow-Origin'), null);
+    const preflightPropio = await handler(conOrigen('https://panel.example', 'OPTIONS'));
+    assert.equal(preflightPropio.headers.get('Access-Control-Allow-Origin'), 'https://panel.example');
+  } finally {
+    if (previo === undefined) Deno.env.delete('CORS_ALLOWED_ORIGINS');
+    else Deno.env.set('CORS_ALLOWED_ORIGINS', previo);
+  }
+});

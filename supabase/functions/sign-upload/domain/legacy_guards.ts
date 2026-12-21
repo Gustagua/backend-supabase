@@ -1,5 +1,6 @@
 // Defensas de sign-upload versiones 1 y 2 (R2-03 / #21): tipo de archivo permitido, nombre seguro del reporte y error propio.
 // La versión 3 tiene las suyas en upload_v3.ts; la lista de tipos es la misma.
+import { z } from '../../_shared/validation.ts';
 import { TIPOS_PERMITIDOS } from './upload_v3.ts';
 
 /** Error de los pedidos v1 y v2 con su estado HTTP y un código estable (`{error, code}` en el cuerpo). */
@@ -36,3 +37,20 @@ export function sanearReportId(crudo: string): string {
   const limpio = crudo.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 100);
   return limpio === '' ? 'unknown' : limpio;
 }
+
+const textoONumero = z.union([z.string(), z.number()]);
+
+/**
+ * Cuerpo de los pedidos v1 y v2 (G-30): `files` (lista de nombres) o `filename`, `report_id` o `reportId`, `content_type`
+ * y `response_version`. Los campos que no se usan se ignoran. El tipo de archivo y el id del reporte se validan y
+ * sanean después (`validarContentType`, `sanearReportId`).
+ */
+export const pedidoLegacySchema = z.object({
+  files: z.array(z.string()).nullish().transform((v) => v ?? undefined),
+  filename: z.string().nullish().transform((v) => v ?? undefined),
+  report_id: textoONumero.nullish().transform((v) => v ?? undefined),
+  reportId: textoONumero.nullish().transform((v) => v ?? undefined),
+  // Cualquier valor: `validarContentType` rechaza lo que no sea un tipo permitido, con su propio código.
+  content_type: z.unknown(),
+  response_version: textoONumero.nullish().transform((v) => v ?? undefined),
+});
