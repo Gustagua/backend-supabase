@@ -141,3 +141,7 @@ Cuando Cristian apruebe («Aprueba prod»), y en este orden:
 ## Despliegue
 
 Función nueva: ya está declarada en `supabase/config.toml` (`[functions.archivar-fotos-historico]`). La migración solo agrega el invocador y las dos funciones de lectura del job. Con todo esto sin activar, desplegar no cambia nada en producción. Tests: `supabase/functions/archivar-fotos-historico/*_test.ts`, `supabase/functions/sign-upload/providers/sigv4_test.ts`, `scripts/r2/prueba-archivado_test.ts`, `scripts/test-r2.sh` (lifecycle) y `supabase/tests/9i_archivado_historico.sql`.
+
+## Después: Infrequent Access del histórico (#28)
+
+La regla de lifecycle que pasa a Infrequent Access lo que tiene más de 120 días (más que los 90 + 30 de este job) está versionada y **desactivada** en `infra/r2/lifecycle-ia-historico.json`; el runbook (cuándo conviene, medición, rollback) es `infra/r2/README.md`. Se activa solo después de que este job haya vaciado el atraso y con más de ~25 GB de histórico medidos.

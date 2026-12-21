@@ -1,0 +1,24 @@
+{
+  "rules": [
+    {
+      "id": "default-abort-multipart",
+      "enabled": true,
+      "conditions": { "prefix": "" },
+      "abortMultipartUploadsTransition": { "condition": { "type": "Age", "maxAge": 604800 } }
+    },
+    {
+      "id": "papelera-historico",
+      "enabled": true,
+      "conditions": { "prefix": "_papelera/" },
+      "deleteObjectsTransition": { "condition": { "type": "Age", "maxAge": 604800 } }
+    },
+    {
+      "id": "ia-historico",
+      "enabled": false,
+      "conditions": { "prefix": "" },
+      "storageClassTransitions": [
+        { "condition": { "type": "Age", "maxAge": 10368000 }, "storageClass": "InfrequentAccess" }
+      ]
+    }
+  ]
+}
