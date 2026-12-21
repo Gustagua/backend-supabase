@@ -6,8 +6,9 @@
 // Un no-admin recibe 403 sin enterarse de si su payload era válido.
 // Decisión de Cristian (18/12/2026): solo un admin crea trabajadores y da roles, incluido admin.
 
-import { errorResponse, handleCors, jsonResponse } from '../_shared/cors.ts';
+import { conCors, errorResponse, handleCors, jsonResponse } from '../_shared/cors.ts';
 import { reportError } from '../_shared/error-reporter.ts';
+import { leerJson } from '../_shared/validation.ts';
 import { type CreateWorkerInput, validarCreateWorker } from './validate.ts';
 
 export interface CreateWorkerDeps {
@@ -23,7 +24,7 @@ export interface CreateWorkerDeps {
 }
 
 export function crearHandler(deps: CreateWorkerDeps): (req: Request) => Promise<Response> {
-  return async (req) => {
+  return conCors(async (req) => {
     const cors = handleCors(req);
     if (cors) return cors;
 
@@ -44,13 +45,9 @@ export function crearHandler(deps: CreateWorkerDeps): (req: Request) => Promise<
         return errorResponse('Solo un administrador puede crear trabajadores', 403);
       }
 
-      let body: unknown;
-      try {
-        body = await req.json();
-      } catch {
-        return errorResponse('El cuerpo debe ser JSON válido', 400);
-      }
-      const valido = validarCreateWorker(body);
+      const json = await leerJson(req);
+      if (!json.ok) return errorResponse(json.error, 400);
+      const valido = validarCreateWorker(json.value);
       if (!valido.ok) return errorResponse(valido.error, 400);
 
       const res = await deps.crear(valido.value, user.id);
@@ -61,5 +58,5 @@ export function crearHandler(deps: CreateWorkerDeps): (req: Request) => Promise<
       await reportError(error, { function: 'create-worker', req });
       return errorResponse('Error interno creando el trabajador', 500);
     }
-  };
+  });
 }

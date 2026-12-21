@@ -19,6 +19,7 @@ import { createClient, SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { sendFromTemplate } from '../_shared/notify-service.ts';
 import { requireServerCaller } from '../_shared/auth.ts';
 import { reportError, reportMessage } from '../_shared/error-reporter.ts';
+import { conCors } from '../_shared/cors.ts';
 
 // ============================================================================
 // TYPES
@@ -45,8 +46,8 @@ interface WorkerResult {
 // CORS
 // ============================================================================
 
+// Sin `Access-Control-Allow-Origin`: lo pone `conCors` según CORS_ALLOWED_ORIGINS (G-30). No lee cuerpo: solo servidor.
 const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers':
     'authorization, x-client-info, apikey, content-type',
 };
@@ -193,7 +194,7 @@ async function checkOverdueVisits(): Promise<WorkerResult> {
 // HANDLER
 // ============================================================================
 
-Deno.serve(async (req: Request) => {
+Deno.serve(conCors(async (req: Request) => {
   // CORS preflight
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -257,4 +258,4 @@ Deno.serve(async (req: Request) => {
       },
     );
   }
-});
+}));

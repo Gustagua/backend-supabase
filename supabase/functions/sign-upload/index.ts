@@ -6,14 +6,16 @@ import { createFirmasRegistroFromEnv } from './infra/rate_limit.ts';
 import { ErrorLegacy } from './domain/legacy_guards.ts';
 import { ejecutarLegacy } from './application/sign_upload_legacy_http.ts';
 import { reportError } from '../_shared/error-reporter.ts';
+import { conCors } from '../_shared/cors.ts';
+import { leerCuerpoDelPedido } from './application/cuerpo_pedido.ts';
 import { esPedidoV3 } from './domain/upload_v3.ts';
 import { ejecutarV3 } from './application/sign_upload_v3_http.ts';
 import { createFotosRegistroFromEnv } from './infra/fotos_registro.ts';
 import { loadV3Config } from './infra/config.ts';
 import { createR2ObjectsFromEnv } from './providers/r2_objects.ts';
 
+// Sin `Access-Control-Allow-Origin`: lo pone `conCors` según CORS_ALLOWED_ORIGINS (G-30).
 const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type, x-sign-upload-version',
   'Access-Control-Expose-Headers': 'Retry-After',
@@ -47,7 +49,7 @@ function jsonError(
   return response;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(conCors(async (req) => {
   const startedAt = Date.now();
 
   if (req.method === 'OPTIONS') {
@@ -66,7 +68,10 @@ Deno.serve(async (req) => {
       content_length: req.headers.get('content-length') ?? null,
     });
 
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    // Un cuerpo que no es un objeto JSON es 400 (ver leerCuerpoDelPedido); vacío es {}.
+    const leido = await leerCuerpoDelPedido(req);
+    if (!leido.ok) return jsonError(leido.error, 400, 'INVALID_BODY');
+    const body = leido.body;
 
     // Versión 3 (acciones subir, confirmar y descartar): camino aparte; las versiones 1 y 2 siguen por acá sin cambios.
     if (esPedidoV3(req, body)) {
@@ -167,4 +172,4 @@ Deno.serve(async (req) => {
 
     return jsonError(message, status, code);
   }
-});
+}));

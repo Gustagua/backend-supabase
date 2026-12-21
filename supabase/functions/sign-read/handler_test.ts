@@ -221,3 +221,28 @@ Deno.test('dos pedidos seguidos de fotos distintas no se pisan', async () => {
   assert.ok(ua.endsWith('f1.jpg'));
   assert.ok(ub.endsWith('1_a.jpg'));
 });
+
+Deno.test('CORS: un origen ajeno no recibe Access-Control-Allow-Origin; el de la lista, sí (G-30)', async () => {
+  const { handler } = armar([v3]);
+  const previo = Deno.env.get('CORS_ALLOWED_ORIGINS');
+  Deno.env.set('CORS_ALLOWED_ORIGINS', 'https://panel.example');
+  try {
+    const pedir = (origin: string, method = 'POST') =>
+      new Request('http://localhost/', {
+        method,
+        headers: { Origin: origin, Authorization: 'Bearer jwt', 'Content-Type': 'application/json' },
+        body: method === 'POST' ? JSON.stringify({ id: 7 }) : undefined,
+      });
+    assert.equal((await handler(pedir('https://panel.example'))).headers.get('Access-Control-Allow-Origin'), 'https://panel.example');
+    const ajeno = await handler(pedir('https://malo.example'));
+    assert.equal(ajeno.headers.get('Access-Control-Allow-Origin'), null);
+    assert.equal((await handler(pedir('https://malo.example', 'OPTIONS'))).headers.get('Access-Control-Allow-Origin'), null);
+    // Una respuesta de error tampoco lo lleva.
+    const sinAuth = await handler(new Request('http://localhost/', { method: 'POST', headers: { Origin: 'https://malo.example' } }));
+    assert.equal(sinAuth.status, 401);
+    assert.equal(sinAuth.headers.get('Access-Control-Allow-Origin'), null);
+  } finally {
+    if (previo === undefined) Deno.env.delete('CORS_ALLOWED_ORIGINS');
+    else Deno.env.set('CORS_ALLOWED_ORIGINS', previo);
+  }
+});

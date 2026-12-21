@@ -18,20 +18,13 @@ import { NotificationPayload } from '../_shared/notification-types.ts';
 import { createAndSendNotification } from '../_shared/notify-service.ts';
 import { requireServerCaller } from '../_shared/auth.ts';
 import { reportError, reportMessage } from '../_shared/error-reporter.ts';
+import { conCors } from '../_shared/cors.ts';
+import { leerJson, validar } from '../_shared/validation.ts';
+import { type IngresoPayload, ingresoSchema } from './schema.ts';
 
 // ============================================================================
 // TYPES
 // ============================================================================
-
-interface IngresoPayload {
-  tipo: 'entrada' | 'salida';
-  visita_id: string;
-  piletero_id: string;
-  cuenta_id: string;
-  piletero_nombre: string;
-  cuenta_nombre: string;
-  timestamp: string;
-}
 
 interface PoolStatus {
   nombre: string;
@@ -50,8 +43,8 @@ interface WorkerResult {
 // CORS
 // ============================================================================
 
+// Sin `Access-Control-Allow-Origin`: lo pone `conCors` según CORS_ALLOWED_ORIGINS (G-30).
 const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers':
     'authorization, x-client-info, apikey, content-type',
 };
@@ -413,7 +406,7 @@ async function handleIngreso(payload: IngresoPayload): Promise<WorkerResult> {
 // HANDLER
 // ============================================================================
 
-Deno.serve(async (req: Request) => {
+Deno.serve(conCors(async (req: Request) => {
   // CORS preflight
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -433,38 +426,18 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  let body: IngresoPayload;
-  try {
-    body = (await req.json()) as IngresoPayload;
-  } catch {
+  const json = await leerJson(req);
+  const valido = json.ok ? validar(ingresoSchema, json.value) : json;
+  if (!valido.ok) {
     return new Response(
-      JSON.stringify({ success: false, error: 'Invalid JSON body' }),
+      JSON.stringify({ success: false, error: valido.error }),
       {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       },
     );
   }
-
-  // Validar campos requeridos
-  if (
-    !body.tipo ||
-    !body.visita_id ||
-    !body.piletero_id ||
-    !body.cuenta_id
-  ) {
-    return new Response(
-      JSON.stringify({
-        success: false,
-        error:
-          'Missing required fields: tipo, visita_id, piletero_id, cuenta_id',
-      }),
-      {
-        status: 400,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      },
-    );
-  }
+  const body: IngresoPayload = valido.value;
 
   try {
     console.log('=== NOTIFY-INGRESO ===');
@@ -509,4 +482,4 @@ Deno.serve(async (req: Request) => {
       },
     );
   }
-});
+}));

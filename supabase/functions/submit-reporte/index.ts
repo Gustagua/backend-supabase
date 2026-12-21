@@ -1,38 +1,15 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { reportError } from "../_shared/error-reporter.ts";
+import { conCors } from "../_shared/cors.ts";
+import { leerCuerpo } from "../_shared/validation.ts";
+import { reporteSchema } from "./schema.ts";
 
+// Sin `Access-Control-Allow-Origin`: lo pone `conCors` según CORS_ALLOWED_ORIGINS (G-30).
 const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type",
 };
-
-interface ReportPayload {
-  client_local_id: string;
-  piscina_id: number;
-  piletero_id: string;
-  estado?: string;
-  // Las mediciones ahora van en el array mediciones, no como campos directos
-  observaciones?: string;
-  realizado_en?: string;
-  mediciones?: Array<{
-    medicion_tipo_id: number;
-    valor_decimal?: number;
-    valor_entero?: number;
-    valor_enum?: string;
-  }>;
-  tareas?: Array<{
-    tarea_id: number;
-    observacion?: string;
-  }>;
-  items?: Array<{
-    item_id: number;
-    cantidad_usada?: number;
-    observacion?: string;
-  }>;
-  imagenes?: string[];
-}
 
 interface SubmitResponse {
   success: boolean;
@@ -41,7 +18,7 @@ interface SubmitResponse {
   error?: string;
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(conCors(async (req: Request) => {
   // Handle CORS preflight
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -81,19 +58,15 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Parsear payload
-    const payload: ReportPayload = await req.json();
-
-    // Validar campos requeridos
-    if (!payload.client_local_id || !payload.piscina_id) {
+    // Parsear y validar el cuerpo (un cuerpo inválido es 400, no 500)
+    const cuerpo = await leerCuerpo(req, reporteSchema);
+    if (!cuerpo.ok) {
       return new Response(
-        JSON.stringify({ 
-          success: false, 
-          error: "Missing required fields: client_local_id, piscina_id" 
-        }),
+        JSON.stringify({ success: false, error: cuerpo.error }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
+    const payload = cuerpo.value;
 
     // Verificar idempotencia: si ya existe con ese client_local_id
     const { data: existing } = await supabase
@@ -238,4 +211,4 @@ Deno.serve(async (req: Request) => {
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
-});
+}));
