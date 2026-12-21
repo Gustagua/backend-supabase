@@ -13,19 +13,24 @@
  *              3-6 días → piletero + supervisor por inapp + whatsapp
  *              7+ días  → todos por inapp + whatsapp + email
  * 
- * Anti-spam: usa `repetir_cada_horas` por regla de escalamiento (null = solo una vez).
+ * Anti-spam: usa `repetir_cada_horas` por regla de escalamiento (null = solo una vez por atraso;
+ * los avisos anteriores a la última ejecución de la tarea no cuentan).
  * 
  * Usa la función SQL pileteria.get_tareas_atrasadas() que lee de
- * notifications.task_notification_config y solo hace join para nombres.
+ * notifications.task_notification_config y solo hace join para nombres. Ella decide qué está
+ * atrasado según la frecuencia (diaria, cada_x_dias, semanal, cada_x_semanas, mensual, cada_x_meses);
+ * la lógica de reglas, destinatarios y repetición está en overdue.ts (con tests).
  */
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, SupabaseClient } from "jsr:@supabase/supabase-js@2";
+import { OverdueTask } from "../_shared/notification-types.ts";
 import {
-  NotificationRule,
-  OverdueTask,
-  RecipientRole
-} from "../_shared/notification-types.ts";
+  avisadoDesde,
+  findApplicableRule,
+  getPriorityFromDays,
+  getRecipientIds,
+} from "./overdue.ts";
 import { sendFromTemplate } from "../_shared/notify-service.ts";
 import { requireServerCaller } from "../_shared/auth.ts";
 import { reportError, reportMessage } from "../_shared/error-reporter.ts";
@@ -57,82 +62,26 @@ const corsHeaders = {
 // ============================================================================
 
 /**
- * Encuentra la regla de notificación aplicable según días de atraso.
- * Las reglas se evalúan secuencialmente (primera que cumple, gana).
+ * Verifica si ya se avisó a este destinatario por esta tarea desde `since`.
+ * `since` lo calcula `avisadoDesde` (overdue.ts) con el `repetir_cada_horas` de la regla aplicable.
+ * Si la consulta falla, tira: ante la duda no se manda (mejor un aviso tarde que repetido).
  */
-function findApplicableRule(
-  task: OverdueTask
-): NotificationRule | null {
-  if (!task.notificacion_enabled || !task.notificacion_reglas) return null;
-  
-  for (const regla of task.notificacion_reglas) {
-    const minOk = task.dias_atraso >= regla.dias_atraso_min;
-    const maxOk = regla.dias_atraso_max === null || task.dias_atraso <= regla.dias_atraso_max;
-    
-    if (minOk && maxOk) {
-      return regla;
-    }
-  }
-  
-  return null;
-}
-
-/**
- * Obtiene los IDs de destinatarios según la regla.
- * Usa los arrays pre-calculados por la función SQL.
- */
-function getRecipientIds(
-  task: OverdueTask,
-  destinatarios: RecipientRole[]
-): string[] {
-  const ids = new Set<string>();
-  
-  for (const tipo of destinatarios) {
-    const sourceIds = tipo === 'piletero'
-      ? task.piletero_ids
-      : tipo === 'supervisor'
-        ? task.supervisor_ids
-        : task.admin_ids;
-    
-    for (const id of (sourceIds || [])) {
-      if (id) ids.add(id);
-    }
-  }
-  
-  return Array.from(ids);
-}
-
-/**
- * Determina la prioridad de la notificación según días de atraso.
- */
-function getPriorityFromDays(diasAtraso: number): 'low' | 'normal' | 'high' | 'critical' {
-  if (diasAtraso >= 7) return 'critical';
-  if (diasAtraso >= 3) return 'high';
-  if (diasAtraso >= 1) return 'normal';
-  return 'low';
-}
-
-/**
- * Verifica si ya se envió una notificación similar recientemente.
- * Usa `repetir_cada_horas` de la configuración de la tarea.
- */
-async function wasRecentlyNotified(
+async function wasNotifiedSince(
   supabase: SupabaseClient,
   recipientId: string,
   taskId: number,
-  hoursAgo: number
+  since: Date
 ): Promise<boolean> {
-  const cutoff = new Date(Date.now() - hoursAgo * 60 * 60 * 1000).toISOString();
-  
-  const { data } = await supabase
+  const { data, error } = await supabase
     .schema('notifications')
     .from('notifications')
     .select('id')
     .eq('recipient_id', recipientId)
     .eq('source_ref', `tarea_piscina:${taskId}`)
-    .gte('created_at', cutoff)
+    .gte('created_at', since.toISOString())
     .limit(1);
-  
+
+  if (error) throw new Error(`no se pudo consultar avisos previos: ${error.message}`);
   return data !== null && data.length > 0;
 }
 
@@ -198,34 +147,23 @@ async function checkOverdueTasks(): Promise<WorkerResult> {
       continue;
     }
     
-    // Anti-spam: leer repetir_cada_horas desde la regla aplicable.
-    // null = notificar solo una vez (no re-notificar).
-    const cooldownHours = regla.repetir_cada_horas;
-    
+    // Anti-spam: `repetir_cada_horas` de la regla aplicable (null = solo una vez por atraso).
+    const since = avisadoDesde(regla, task.ultima_ejecucion, new Date());
+
     // Enviar a cada destinatario
     for (const recipientId of recipientIds) {
-      // Verificar cooldown de re-notificación
-      if (cooldownHours === null || cooldownHours === undefined) {
-        // Solo una vez: si ya se notificó alguna vez para esta tarea, skip
-        const everNotified = await wasRecentlyNotified(
-          supabase, recipientId, task.tarea_piscina_id, 999999
-        );
-        if (everNotified) {
-          console.log(`Skipping: already notified ${recipientId} for task ${task.tarea_piscina_id} (solo una vez)`);
+      try {
+        if (await wasNotifiedSince(supabase, recipientId, task.tarea_piscina_id, since)) {
+          console.log(`Skipping: ya avisado ${recipientId} por la tarea ${task.tarea_piscina_id} (desde ${since.toISOString()})`);
           notificationsSkipped++;
           continue;
         }
-      } else {
-        const recentlyNotified = await wasRecentlyNotified(
-          supabase, recipientId, task.tarea_piscina_id, cooldownHours
-        );
-        if (recentlyNotified) {
-          console.log(`Skipping: recently notified ${recipientId} for task ${task.tarea_piscina_id} (cooldown ${cooldownHours}h)`);
-          notificationsSkipped++;
-          continue;
-        }
+      } catch (err) {
+        const errorMsg = err instanceof Error ? err.message : String(err);
+        errors.push(`Error checking previous notices for ${recipientId} on task ${task.tarea_piscina_id}: ${errorMsg}`);
+        continue;
       }
-      
+
       try {
         const result = await sendFromTemplate(supabase, {
           template_code: 'task_overdue',

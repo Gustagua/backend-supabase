@@ -315,49 +315,88 @@ BEGIN
 END $$;
 
 -- ===========================================
--- CONFIGURACIÓN DE FRECUENCIA DE TAREAS
+-- CONFIGURACIÓN DE FRECUENCIA DE TAREAS Y ALERTAS
 -- ===========================================
+-- Una tarea por tipo de frecuencia (docs-organizacion: docs/backend/tarea-alert-config.md):
+-- diaria, cada_x_dias, semanal, cada_x_semanas, mensual y cada_x_meses. `bisemanal` está deprecado (se usa
+-- cada_x_semanas con intervalo 2). Cada UPDATE de tareas_piscina se propaga por trigger a
+-- notifications.task_notification_config, que es lo que lee check-overdue-tasks.
+-- Las `ultima_ejecucion` dejan varias tareas atrasadas a propósito, para probar el worker en local.
 DO $$
 DECLARE
-  v_tarea_barrefondo INT;
-  v_tarea_skimmers INT;
-  v_tarea_bomba INT;
-  v_tarea_filtro INT;
-  v_piscina_id INT;
+  v_piscina_id BIGINT;
+  v_alerta_rapida BIGINT;
+  v_alerta_normal BIGINT;
+  v_alerta_lenta BIGINT;
 BEGIN
-  SELECT id INTO v_tarea_barrefondo FROM pileteria.tareas WHERE nombre ILIKE '%barrefondo%' LIMIT 1;
-  SELECT id INTO v_tarea_skimmers FROM pileteria.tareas WHERE nombre ILIKE '%skimmer%' LIMIT 1;
-  SELECT id INTO v_tarea_bomba FROM pileteria.tareas WHERE nombre ILIKE '%bomba%' LIMIT 1;
-  SELECT id INTO v_tarea_filtro FROM pileteria.tareas WHERE nombre ILIKE '%filtro%' AND nombre NOT ILIKE '%recirculado%' LIMIT 1;
-
-  -- Configurar frecuencias para piscina principal del Hotel Paradise
-  SELECT p.id INTO v_piscina_id 
-  FROM pileteria.piscinas p 
+  SELECT p.id INTO v_piscina_id
+  FROM pileteria.piscinas p
   JOIN clients.cuentas c ON p.cuenta_id = c.id
   WHERE c.nombre ILIKE '%Paradise%' AND p.nombre ILIKE '%Principal%'
   LIMIT 1;
 
   IF v_piscina_id IS NOT NULL THEN
-    -- Actualizar tareas_piscina con frecuencias (nueva estructura unificada)
-    -- Barrefondo diario
-    UPDATE pileteria.tareas_piscina 
-    SET tipo_frecuencia = 'diaria', intervalo = 1, prioridad = 1, activo = true
-    WHERE tarea_id = v_tarea_barrefondo AND piscina_id = v_piscina_id;
-    
-    -- Skimmers diario
-    UPDATE pileteria.tareas_piscina 
-    SET tipo_frecuencia = 'diaria', intervalo = 1, prioridad = 1, activo = true
-    WHERE tarea_id = v_tarea_skimmers AND piscina_id = v_piscina_id;
-    
-    -- Bomba semanal (lunes y jueves)
-    UPDATE pileteria.tareas_piscina 
-    SET tipo_frecuencia = 'semanal', dias_semana = ARRAY[1, 4], intervalo = 1, prioridad = 2, activo = true
-    WHERE tarea_id = v_tarea_bomba AND piscina_id = v_piscina_id;
-    
-    -- Filtro bisemanal
-    UPDATE pileteria.tareas_piscina 
-    SET tipo_frecuencia = 'bisemanal', intervalo = 1, prioridad = 3, activo = true
-    WHERE tarea_id = v_tarea_filtro AND piscina_id = v_piscina_id;
+    -- Barrefondo y skimmers: todos los días (hechas ayer => atrasadas 1 día).
+    UPDATE pileteria.tareas_piscina tp
+    SET tipo_frecuencia = 'diaria', intervalo = 1, prioridad = 1, activo = true,
+        ultima_ejecucion = now() - interval '1 day'
+    FROM pileteria.tareas t
+    WHERE tp.tarea_id = t.id AND tp.piscina_id = v_piscina_id AND t.nombre IN ('Barrefondo', 'Limpieza de skimmers');
+
+    -- Bomba: semanal, lunes y jueves (hecha hace 8 días => atrasada).
+    UPDATE pileteria.tareas_piscina tp
+    SET tipo_frecuencia = 'semanal', dias_semana = ARRAY[1, 4], intervalo = 1, prioridad = 2, activo = true,
+        ultima_ejecucion = now() - interval '8 days'
+    FROM pileteria.tareas t
+    WHERE tp.tarea_id = t.id AND tp.piscina_id = v_piscina_id AND t.nombre = 'Revisión de bomba';
+
+    -- Filtro: cada 2 semanas, los martes (reemplaza al bisemanal; hecha hace 10 días => al día).
+    UPDATE pileteria.tareas_piscina tp
+    SET tipo_frecuencia = 'cada_x_semanas', dias_semana = ARRAY[2], intervalo = 2, prioridad = 3, activo = true,
+        ultima_ejecucion = now() - interval '10 days'
+    FROM pileteria.tareas t
+    WHERE tp.tarea_id = t.id AND tp.piscina_id = v_piscina_id AND t.nombre = 'Limpieza de filtro';
+
+    -- Cepillado: cada 3 días (hecho hace 5 días => atrasado).
+    UPDATE pileteria.tareas_piscina tp
+    SET tipo_frecuencia = 'cada_x_dias', intervalo = 3, prioridad = 2, activo = true,
+        ultima_ejecucion = now() - interval '5 days'
+    FROM pileteria.tareas t
+    WHERE tp.tarea_id = t.id AND tp.piscina_id = v_piscina_id AND t.nombre = 'Cepillado de paredes';
+
+    -- Clorador: mensual, el día 1 (nunca hecho => atrasado).
+    UPDATE pileteria.tareas_piscina tp
+    SET tipo_frecuencia = 'mensual', dia_del_mes = 1, intervalo = 1, prioridad = 3, activo = true
+    FROM pileteria.tareas t
+    WHERE tp.tarea_id = t.id AND tp.piscina_id = v_piscina_id AND t.nombre = 'Revisión de clorador';
+
+    -- Guarda: cada 2 meses, el día 15 (hecha hace 1 mes => al día).
+    UPDATE pileteria.tareas_piscina tp
+    SET tipo_frecuencia = 'cada_x_meses', dia_del_mes = 15, intervalo = 2, prioridad = 3, activo = true,
+        ultima_ejecucion = now() - interval '1 month'
+    FROM pileteria.tareas t
+    WHERE tp.tarea_id = t.id AND tp.piscina_id = v_piscina_id AND t.nombre = 'Limpiar guarda';
+
+    -- «Control nivel de agua» queda sin frecuencia (opcional): no genera alertas.
+
+    -- Alertas: cada tarea con su preset (reglas de escalamiento con repetir_cada_horas por regla).
+    SELECT id INTO v_alerta_rapida FROM notifications.alert_presets WHERE nombre = 'Escalamiento rápido';
+    SELECT id INTO v_alerta_normal FROM notifications.alert_presets WHERE nombre = 'Escalamiento normal';
+    SELECT id INTO v_alerta_lenta FROM notifications.alert_presets WHERE nombre = 'Escalamiento lento';
+
+    UPDATE notifications.task_notification_config tnc
+    SET alert_preset_id = ap.id, reglas = ap.reglas, enabled = true, updated_at = NOW()
+    FROM pileteria.tareas_piscina tp
+    JOIN pileteria.tareas t ON t.id = tp.tarea_id
+    JOIN notifications.alert_presets ap ON ap.id = CASE
+      WHEN t.nombre IN ('Barrefondo', 'Limpieza de skimmers') THEN v_alerta_rapida
+      WHEN t.nombre IN ('Revisión de clorador', 'Limpiar guarda') THEN v_alerta_lenta
+      ELSE v_alerta_normal
+    END
+    WHERE tnc.tarea_piscina_id = tp.id
+      AND tp.piscina_id = v_piscina_id
+      AND t.nombre IN ('Barrefondo', 'Limpieza de skimmers', 'Revisión de bomba', 'Limpieza de filtro',
+                       'Cepillado de paredes', 'Revisión de clorador', 'Limpiar guarda');
   END IF;
 END $$;
 
