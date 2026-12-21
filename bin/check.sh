@@ -16,7 +16,7 @@ if [ "${CI_SIN_COMPOSE:-}" = "1" ]; then
   bash scripts/test-pipeline-despliegue.sh
   # Scripts de medición de R2 (scripts/r2/, solo lectura) y limpieza de huérfanos (informe por defecto; borrado con salvaguardas, probado con un bucket falso) y backfill de bytes (probado con la base del check): análisis, cruce, plan de limpieza, carga de bytes y consultas SQL con datos sintéticos.
   bash scripts/test-r2.sh
-  # Informe y alerta de crecimiento de R2 (scripts/r2/crecimiento.ts, sin red, con un fetch falso) y regla Infrequent Access (scripts/r2/lifecycle-ia.ts, con un wrangler falso; lee infra/r2/lifecycle-ia-historico.json).
+  # Informe y alerta de crecimiento de R2 (scripts/r2/crecimiento.ts), aviso de Image Transformations (scripts/r2/transformaciones.ts; ambos sin red, con un fetch falso) y regla Infrequent Access (scripts/r2/lifecycle-ia.ts, con un wrangler falso; lee infra/r2/lifecycle-ia-historico.json).
   deno test --allow-env --allow-read=infra/r2 scripts/r2/
   # Scripts de entorno local (usuario de debug, reset, notificación de prueba, alta de usuarios, secrets de FCM), con curl y supabase falsos.
   bash scripts/test-scripts-locales.sh
