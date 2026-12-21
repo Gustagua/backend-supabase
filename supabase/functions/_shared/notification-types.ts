@@ -69,8 +69,10 @@ export interface NotificationRule {
   destinatarios: RecipientRole[];
   canales: Channel[];
   /**
-   * Horas entre re-notificaciones. null = notificar solo una vez por atraso: si la tarea se hace y vuelve
-   * a atrasarse, se vuelve a avisar (decisión del orquestador, mapa §2, issue #51).
+   * Horas entre re-notificaciones. null = notificar solo una vez **por atraso y por regla de escalamiento**:
+   * cada nivel le llega una vez a cada destinatario, aunque ya haya recibido avisos de un nivel anterior
+   * (cada aviso guarda su regla en `source_ref`). Si la tarea se hace y vuelve a atrasarse, se vuelve a
+   * avisar (decisión del orquestador, mapa §2, issues #51 y #80).
    */
   repetir_cada_horas?: number | null;
 }

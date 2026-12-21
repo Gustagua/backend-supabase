@@ -349,9 +349,14 @@ días de atraso (`dias_atraso_max: null` = sin tope):
 - `admin`: Administradores del sistema
 
 **Repetición (`repetir_cada_horas`, por regla):** el worker no avisa dos veces al mismo destinatario por la
-misma tarea dentro de ese plazo (cuenta cada aviso previo con `source_ref = tarea_piscina:<id>`).
+misma tarea y **regla** dentro de ese plazo. Cada aviso guarda su regla en `notifications.source_ref`
+(`tarea_piscina:<id>:regla:<dias_atraso_min>`) y solo cuentan los avisos de la misma regla: uno de un nivel
+anterior no tapa el del nivel siguiente. Los avisos viejos, con `source_ref = tarea_piscina:<id>` a secas, no
+cuentan para ninguna regla (al desplegar, un destinatario puede recibir una vez más el aviso de su nivel actual).
 - Un número de horas: vuelve a avisar pasado ese plazo mientras siga atrasada.
-- `null` (o ausente): **una sola vez por atraso**. Los avisos anteriores a la última ejecución de la tarea no
+- `null` (o ausente): **una sola vez por atraso y por regla**: cada nivel le llega una vez a cada destinatario
+  aunque ya haya recibido avisos de un nivel anterior (con las reglas 1-2 cada 24 h, 3-6 cada 12 h y 7+ una sola
+  vez, el día 7 el piletero y el supervisor reciben el aviso de 7+ por todos sus canales, email incluido). Los avisos anteriores a la última ejecución de la tarea no
   cuentan: si se hace y más adelante vuelve a atrasarse, se vuelve a avisar.
 - Si no se puede consultar los avisos previos, no se manda (queda como error de la corrida, respuesta 207).
 
