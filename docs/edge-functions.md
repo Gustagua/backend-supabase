@@ -34,6 +34,9 @@ supabase/functions/
 ├── sign-read/                    # Lectura firmada de fotos (links de corta duración: docs/sign-read.md)
 │   └── index.ts, handler.ts, resolver.ts, r2_lectura.ts
 │
+├── archivar-fotos-historico/     # Archivado del histórico de fotos con papelera (solo servidor, dry_run por defecto: docs/archivado-historico.md)
+│   └── index.ts, handler.ts, archivador.ts, r2_archivo.ts, repo_supabase.ts, config.ts
+│
 ├── create-worker/                # Alta de trabajadores (solo admin)
 │   └── index.ts, handler.ts, validate.ts
 │
@@ -64,6 +67,7 @@ Las funciones reportan sus errores a Sentry con `_shared/error-reporter.ts` (`re
 | `submit-reporte` | el reporte con sus mediciones, tareas, ítems e imágenes |
 | `sign-upload` | v1/v2: `files`/`filename`, `report_id`, `content_type`; v3: `domain/upload_v3.ts` |
 | `sign-read` | `{ id }` |
+| `archivar-fotos-historico` | `{ dry_run?, limite? }` (opcional; `dry_run` es true salvo `false` explícito) |
 | `check-overdue-tasks`, `check-overdue-visits` | no leen cuerpo |
 
 **CORS.** Solo los navegadores aplican CORS: las apps nativas y el servidor no mandan `Origin`. Por eso solo las webs necesitan `Access-Control-Allow-Origin`, y la respuesta lo lleva **únicamente** si el `Origin` está en la lista del secret `CORS_ALLOWED_ORIGINS` (orígenes completos separados por coma, sin ruta: `https://panel.ejemplo.com,http://localhost:8080`). Sin el secret no se habilita ningún origen; el comodín `*` se ignora. Cada función envuelve su handler con `conCors(...)` (`_shared/cors.ts`), que quita el `Allow-Origin` que ponga el código y agrega `Vary: Origin`. El valor es uno por ambiente (sin dominios de preview); lo carga Cristian o infra con su OK antes de promover, y el dominio del panel sale de Cloudflare Pages. Cargarlo en cada proyecto de Supabase **antes de promover** (ver `docs/deploy.md`); en local, `supabase secrets` o `supabase/functions/.env`:
@@ -76,7 +80,7 @@ supabase secrets set CORS_ALLOWED_ORIGINS=https://<web de supervisores>
 
 ## 🔒 Autenticación servidor-a-servidor
 
-`notify`, `notify-ingreso`, `check-overdue-tasks` y `check-overdue-visits` **solo las invoca el servidor**
+`notify`, `notify-ingreso`, `check-overdue-tasks`, `check-overdue-visits` y `archivar-fotos-historico` **solo las invoca el servidor**
 (`_shared/auth.ts`, `requireServerCaller`). Se acepta una de dos credenciales:
 
 | Credencial | Cómo se manda | Dónde vive |
@@ -418,6 +422,12 @@ Devuelve un link firmado de corta duración (`{url, expires_at}`) para ver una f
 `reporte_imagenes` y el JWT del usuario, y responde 403 si la RLS del reporte no le deja ver esa foto. Las fotos son
 privadas (ADR-009): las apps piden el link cada vez que muestran una. Contrato, errores, variables y orden de
 despliegue: [`sign-read.md`](./sign-read.md).
+
+---
+
+## 🗄️ archivar-fotos-historico
+
+Archivado del histórico de fotos (#27): ejecuta el plan de `pileteria.plan_historico_fotos()` (una foto por pileta y semana pasados los 90 días), copia lo que elimina a `_papelera/` en R2 (7 días, regla de lifecycle) y lo registra. Solo el servidor la invoca; **`dry_run` por defecto**; usa un token de R2 propio (`R2_ARCHIVO_*`). El cron no está creado (lo aprueba Cristian). Contrato, garantías, variables, papelera, prueba en un bucket de prueba y cómo programarlo: [`archivado-historico.md`](./archivado-historico.md).
 
 ---
 

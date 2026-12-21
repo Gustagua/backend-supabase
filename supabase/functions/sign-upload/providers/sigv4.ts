@@ -123,24 +123,48 @@ export interface SignedRequestInput extends Credentials {
   readonly host: string;
   readonly path: string;
   readonly now: Date;
+  /**
+   * Encabezados que se firman además de `host`, `x-amz-content-sha256` y `x-amz-date` (nombres en minúscula o no: se
+   * normalizan), p. ej. `x-amz-copy-source` en un COPY. Salen en el resultado: quien llama los manda tal cual.
+   */
+  readonly extraHeaders?: Readonly<Record<string, string>>;
+  /** SHA-256 hexadecimal del cuerpo. Sin cuerpo (HEAD, DELETE, COPY) es el de la cadena vacía. */
+  readonly payloadHash?: string;
 }
 
 const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
-/** Encabezados de un pedido firmado con Authorization (sin cuerpo), para HEAD y DELETE hechos por el servidor. */
+/**
+ * Encabezados de un pedido firmado con Authorization, para lo que hace el servidor con el token de archivo: HEAD, DELETE
+ * y COPY (el origen del COPY va en `extraHeaders['x-amz-copy-source']`, con la ruta ya codificada). Sin cuerpo salvo que
+ * se pase `payloadHash`.
+ */
 export async function signedHeadersFor(input: SignedRequestInput): Promise<Record<string, string>> {
   const service = input.service ?? 's3';
   const amzDate = formatAmzDate(input.now);
   const dateStamp = amzDate.slice(0, 8);
   const scope = `${dateStamp}/${input.region}/${service}/aws4_request`;
-  const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
+  const payloadHash = input.payloadHash ?? EMPTY_SHA256;
+
+  const headers: Record<string, string> = {
+    host: input.host,
+    'x-amz-content-sha256': payloadHash,
+    'x-amz-date': amzDate,
+  };
+  for (const [name, value] of Object.entries(input.extraHeaders ?? {})) {
+    headers[name.toLowerCase()] = value.trim();
+  }
+  const names = Object.keys(headers).sort();
+  const signedHeaders = names.join(';');
+  const canonicalHeaders = names.map((n) => `${n}:${headers[n]}\n`).join('');
+
   const canonicalRequest = [
     input.method,
     input.path,
     '',
-    `host:${input.host}\nx-amz-content-sha256:${EMPTY_SHA256}\nx-amz-date:${amzDate}\n`,
+    canonicalHeaders,
     signedHeaders,
-    EMPTY_SHA256,
+    payloadHash,
   ].join('\n');
   const stringToSign = [
     'AWS4-HMAC-SHA256',
@@ -150,9 +174,10 @@ export async function signedHeadersFor(input: SignedRequestInput): Promise<Recor
   ].join('\n');
   const key = await signingKey(input.secretAccessKey, dateStamp, input.region, service);
   const signature = toHex(await hmac(key, stringToSign));
-  return {
+  // `host` lo pone el cliente HTTP solo; el resto sale para mandarlo tal cual.
+  const salida: Record<string, string> = {
     Authorization: `AWS4-HMAC-SHA256 Credential=${input.accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
-    'x-amz-date': amzDate,
-    'x-amz-content-sha256': EMPTY_SHA256,
   };
+  for (const n of names) if (n !== 'host') salida[n] = headers[n];
+  return salida;
 }
