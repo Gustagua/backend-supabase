@@ -33,6 +33,11 @@ for d in "$REPO"/supabase/functions/*/; do
   grep -qE "^\[functions\.$f\]" "$REPO/supabase/config.toml" || sin_declarar="$sin_declarar $f"
 done
 if [ -z "$sin_declarar" ]; then ok "todas las Edge Functions están declaradas en supabase/config.toml"; else mal "Edge Functions sin declarar en supabase/config.toml (la integración Git no las despliega):$sin_declarar"; fi
+# Ninguna migración lleva escrita la URL de un proyecto de Supabase (<ref>.supabase.co): sale de Vault o de la configuración (issue #17).
+con_url="$(grep -rlE '[a-z0-9]{20}\.supabase\.(co|in)' "$REPO/supabase/migrations" 2>/dev/null | xargs -r -n1 basename | tr '\n' ' ')"
+if [ -z "$con_url" ]; then ok "ninguna migración trae la URL de un proyecto de Supabase escrita a mano"; else mal "migraciones con la URL de un proyecto de Supabase escrita a mano (usar Vault, ver docs/deploy.md): $con_url"; fi
+# La migración de reset de catálogos (neutralizada en el issue #17) no borra nada: la guarda la acepta sin marca.
+if bash "$REPO/scripts/migraciones-destructivas.sh" "$REPO/supabase/migrations/20260316190000_draft_reset_catalogos_y_normaliza_propiedades.sql" >/dev/null 2>&1; then ok "20260316190000_draft_reset_* no tiene borrados"; else mal "20260316190000_draft_reset_* volvió a tener DELETE/TRUNCATE/DROP sin marca"; fi
 # La CLI tiene que poder leer el config.toml del repo (si no, la integración falla antes de aplicar nada). Sin conexión: el error esperado es de red.
 if command -v supabase >/dev/null 2>&1; then
   salida="$(cd "$REPO" && supabase db push --dry-run --db-url 'postgresql://u:p@127.0.0.1:1/x?sslmode=disable' 2>&1)"

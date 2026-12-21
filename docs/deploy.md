@@ -85,6 +85,22 @@ Se ignoran los comentarios, las migraciones que la base del PR ya tiene y los cu
 
 La marca no aprueba nada: avisa a quien revisa. La aprobación de una migración destructiva es de Cristian en la revisión del PR; antes de promoverla a producción conviene tener una copia reciente (`docs/backups.md`). Probarla en local: `bash scripts/migraciones-destructivas.sh --base origin/develop`.
 
+### Borrados que quedan en el historial
+
+Una base desde cero (`bash bin/check.sh`) corre 79 migraciones; la guarda solo mira las **nuevas**, así que las viejas se revisaron una vez (issue #17, medido con `pg_stat_user_tables.n_tup_del` migración por migración). Lo que borra filas de catálogo en una base vacía:
+
+| Migración | Qué borra | Estado |
+|---|---|---|
+| `20260316190000_draft_reset_catalogos_y_normaliza_propiedades` | catálogos de stock y propiedades legacy | **Neutralizada**: sin ningún borrado; repone por UPSERT y desactiva (`activo = false`) lo que antes borraba. Mismo resultado en una base nueva, salvo las filas desactivadas (4 marcas y 8 propiedades `POOL_*`). Si el ambiente ya tiene productos en reportes, no toca los catálogos existentes. |
+| `20260125100001_estado_piscina_enum` | la medición `estado_piscina` (retirada a propósito) y sus mapeos | Se deja: retira una fila de catálogo que dejó de existir en el modelo. |
+| `20260201000001_unify_tareas_piscina` | la fila `task_config` de `catalog_versions` | Se deja: la tabla `task_config` se elimina en la misma migración. |
+
+Las dos últimas solo las eliminaría un baseline (`docs/baseline-migraciones.md`, decisión de Cristian). Las migraciones ya aplicadas en Supabase no se vuelven a correr, y la integración solo compara versiones, no contenido: por eso se pudo neutralizar la primera sin tocar los ambientes existentes.
+
+### Secretos y URLs en migraciones
+
+Ninguna migración lleva la URL de un proyecto (`<ref>.supabase.co`), una clave ni un host de ambiente: se leen de Vault o de un GUC con `notifications.server_secret(guc, nombre_vault)` (ver el README, «Imágenes de reportes», y `docs/edge-functions.md`). `scripts/test-pipeline-despliegue.sh` (parte del check y del CI) falla si una migración trae una URL de proyecto escrita.
+
 ## Revertir
 
 No hay reversa automática: una migración mergeada no se edita. Un cambio malo se corrige con **otra migración hacia adelante**, que sigue el mismo camino (develop → staging → production). Si un cambio dañó datos, se restaura desde la copia de seguridad (`docs/backups.md`).

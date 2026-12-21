@@ -56,6 +56,10 @@ La entrada y la salida de un hotel se registran con la RPC `pileteria.registrar_
 
 Los reportes del motor de sincronización nuevo se envían con la RPC `pileteria.submit_reporte_v2`: errores con código del contrato (nunca `success:false` con HTTP 200), idempotencia por `(piletero, client_local_id)` y los ids de las fotos declarados en el reporte (primero el reporte, después las fotos; la respuesta trae el estado de cada foto). `pileteria.submit_reporte` sigue igual para las apps viejas. Contrato y códigos: [`docs/submit-reporte-v2.md`](./docs/submit-reporte-v2.md).
 
+## Medición de R2 (solo lectura)
+
+Scripts para medir el tamaño de las fotos en R2, su crecimiento y los huérfanos (objetos sin fila y filas sin objeto), con consultas SQL de solo lectura y un `rclone` con token de solo lectura, más el informe mensual y la alerta de crecimiento del bucket (`scripts/r2/crecimiento.ts`, programada): [`scripts/r2/README.md`](./scripts/r2/README.md).
+
 ## Despliegue
 
 El backend se despliega con la **integración Git de Supabase** desde las ramas `staging` y `production` (cada una a su proyecto); `develop` solo se revisa. Un commit se promueve con `scripts/promover.sh` (deja el tag `promover/<ambiente>@<fecha>`), el historial remoto se compara con el del repo con `scripts/verificar-migraciones-remotas.sh`, y el CI frena las migraciones nuevas que borran datos sin marca (`scripts/migraciones-destructivas.sh`). Runbook, pasos de Cristian y convención de migraciones destructivas: [`docs/deploy.md`](./docs/deploy.md).
