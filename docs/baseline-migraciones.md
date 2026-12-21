@@ -1,6 +1,6 @@
 # Baseline de migraciones: evaluación
 
-Evaluación pedida por el issue #17 («evaluar un baseline: `supabase db dump` → `0000_baseline.sql` para las migraciones»). **No se aplicó**: hacerlo implica tocar el historial de un ambiente remoto, y eso lo decide Cristian (pendiente asociado en `~/.claude/orgs/gustagua/estado/pendientes/`).
+Evaluación pedida por el issue #17 («evaluar un baseline: `supabase db dump` → `0000_baseline.sql` para las migraciones»). **No se aplicó**, por decisión del orquestador (21/12/2026, mapa §2): el historial de migraciones queda como está (opción A), sin baseline ni squash, y no se toca ningún historial remoto. Decisión: http://localhost:3000/Gustagua/backend-supabase/issues/17#issuecomment-6002. Un baseline o squash futuro se le pregunta a Cristian (resetea el historial remoto, §3) y se ensaya primero en staging.
 
 ## Situación (21/12/2026)
 
@@ -17,6 +17,6 @@ Evaluación pedida por el issue #17 («evaluar un baseline: `supabase db dump` �
 | Beneficio | Sin trabajo | Bases locales y de CI más rápidas (hoy ya son pocos segundos) | Historial corto y sin borrados |
 | Quién | — | Cristian (el volcado sale de su proyecto) | Cristian (§3: resetea el historial remoto) |
 
-## Recomendación
+## Decisión
 
-**A por ahora.** La base desde cero ya es rápida (pocos segundos) y reproducible, el único borrado destructivo serio quedó neutralizado en #17 y la guarda frena los nuevos. Conviene reconsiderar el baseline (opción C) **cuando exista el proyecto de staging**: ahí se puede ensayar el `migration repair` sin tocar producción, y el volcado lo hace Cristian con su acceso. Mientras tanto, cada migración nueva sigue la convención de `docs/deploy.md` (solo hacia adelante, sin borrados sin marca, sin URLs ni secretos).
+**A, decidida** (ver arriba). Motivos: La base desde cero ya es rápida (pocos segundos) y reproducible, el único borrado destructivo serio quedó neutralizado en #17 y la guarda frena los nuevos. Conviene reconsiderar el baseline (opción C) **cuando exista el proyecto de staging**: ahí se puede ensayar el `migration repair` sin tocar producción, y el volcado lo hace Cristian con su acceso. Mientras tanto, cada migración nueva sigue la convención de `docs/deploy.md` (solo hacia adelante, sin borrados sin marca, sin URLs ni secretos).
