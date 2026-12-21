@@ -420,7 +420,8 @@ Payload (`POST`, JSON):
 | Campo | Regla |
 |---|---|
 | `email`, `password`, `nombre` | requeridos; email con formato válido; contraseña de 8 a 72 caracteres |
-| `apellido`, `telefono` | opcionales, texto de hasta 200 caracteres |
+| `apellido` | opcional, texto de hasta 200 caracteres |
+| `telefono` | opcional; solo números, espacios, `+`, `-` y paréntesis, de 6 a 20 caracteres (vacío = sin teléfono). La misma regla la aplica la base en `worker.profiles` (disparador `trg_validar_telefono_perfil`, también para `update_worker_profile` y la auto-edición) |
 | `roles` | opcional; cada código dentro de `admin`, `piletero`, `supervisor_pileteria`, `gestor_stock` (otro código: 400) |
 | `cuentas` | opcional; lista de UUID de `clients.cuentas` |
 

@@ -471,6 +471,7 @@ INSERT INTO matriz_funcs VALUES
  ('public.update_updated_at_column()', 'I', '111'),
  ('public.update_worker_profile(uuid,jsonb)', 'D', '011'),
  ('worker.get_admins()', 'I', '111'),
+ ('worker.validar_telefono_perfil()', 'I', '001'),
  ('worker.get_users_by_role_for_cuenta(uuid,text)', 'I', '111'),
  ('worker.revocar_worker_tokens_al_desactivar()', 'D', '001');
 

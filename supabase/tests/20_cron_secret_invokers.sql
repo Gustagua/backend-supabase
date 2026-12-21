@@ -60,7 +60,7 @@ SELECT is((SELECT url FROM net.capturas ORDER BY id DESC LIMIT 1),
 -- Trigger de ingresos (fixtures; la transacción se revierte).
 INSERT INTO auth.users (id) VALUES ('00000000-0000-0000-0000-0000000000d4');
 INSERT INTO worker.profiles (id, nombre, apellido, telefono)
-  VALUES ('00000000-0000-0000-0000-0000000000d4', 'Pi', 'Letero', '444');
+  VALUES ('00000000-0000-0000-0000-0000000000d4', 'Pi', 'Letero', '444444');
 INSERT INTO clients.cuentas (id, nombre) VALUES ('00000000-0000-0000-0000-0000000000e5', 'Hotel Prueba');
 INSERT INTO pileteria.ingresos (visita_id, piletero_id, cuenta_id, tipo)
   VALUES ('00000000-0000-0000-0000-0000000000f6', '00000000-0000-0000-0000-0000000000d4',

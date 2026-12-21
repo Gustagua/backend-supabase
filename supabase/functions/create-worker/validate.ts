@@ -21,6 +21,8 @@ export const PASSWORD_MAX = 72; // límite de bcrypt
 const TEXTO_MAX = 200;
 const EMAIL_MAX = 254;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** Misma regla que `worker.validar_telefono_perfil` (disparador de worker.profiles): dígitos, espacios, +, - y paréntesis, 6 a 20. */
+const TELEFONO_RE = /^[0-9 +()-]{6,20}$/;
 
 /** Texto opcional: vacío o solo espacios queda en null. */
 const textoOpcional = z
@@ -50,7 +52,16 @@ export const createWorkerSchema = z.object({
     .min(1, 'es obligatorio')
     .max(TEXTO_MAX, `es demasiado largo (máximo ${TEXTO_MAX} caracteres)`),
   apellido: textoOpcional,
-  telefono: textoOpcional,
+  // Vacío o solo espacios queda en null; si trae algo, solo números, espacios, +, - y paréntesis (6 a 20).
+  telefono: z
+    .string()
+    .trim()
+    .max(TEXTO_MAX, `es demasiado largo (máximo ${TEXTO_MAX} caracteres)`)
+    .refine((v) => v === '' || TELEFONO_RE.test(v), {
+      message: 'solo puede tener números, espacios, +, - y paréntesis (entre 6 y 20)',
+    })
+    .nullish()
+    .transform((v) => (v ? v : null)),
   roles: z
     .array(z.string())
     .nullish()

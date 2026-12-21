@@ -8,9 +8,9 @@ INSERT INTO auth.users (id) VALUES
   ('00000000-0000-0000-0000-0000000000b2'),
   ('00000000-0000-0000-0000-0000000000c3');
 INSERT INTO worker.profiles (id, nombre, apellido, telefono) VALUES
-  ('00000000-0000-0000-0000-0000000000a1', 'Admin', 'Uno', '111'),
-  ('00000000-0000-0000-0000-0000000000b2', 'Piletero', 'Dos', '222'),
-  ('00000000-0000-0000-0000-0000000000c3', 'Supervisor', 'Tres', '333');
+  ('00000000-0000-0000-0000-0000000000a1', 'Admin', 'Uno', '111111'),
+  ('00000000-0000-0000-0000-0000000000b2', 'Piletero', 'Dos', '222222'),
+  ('00000000-0000-0000-0000-0000000000c3', 'Supervisor', 'Tres', '333333');
 INSERT INTO worker.user_roles (user_id, role_id)
   SELECT '00000000-0000-0000-0000-0000000000a1', id FROM worker.roles WHERE codigo = 'admin';
 INSERT INTO worker.user_roles (user_id, role_id)
@@ -47,13 +47,13 @@ SELECT throws_ok(
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
 SELECT lives_ok(
   $$SELECT public.update_worker_profile('00000000-0000-0000-0000-0000000000b2',
-    '{"nombre":"Nuevo","telefono":"999","activo":false}'::jsonb)$$,
+    '{"nombre":"Nuevo","telefono":"999999","activo":false}'::jsonb)$$,
   'admin puede editar');
 
 RESET ROLE;
 SELECT is((SELECT nombre || '|' || telefono || '|' || activo::text || '|' || apellido
            FROM worker.profiles WHERE id = '00000000-0000-0000-0000-0000000000b2'),
-  'Nuevo|999|false|Dos', 'el update del admin se aplicó y conservó los campos no enviados');
+  'Nuevo|999999|false|Dos', 'el update del admin se aplicó y conservó los campos no enviados');
 
 -- anon (sin sesión): rechazado por privilegios
 SET LOCAL ROLE anon;

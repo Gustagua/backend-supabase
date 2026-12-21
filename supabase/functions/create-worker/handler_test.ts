@@ -199,6 +199,24 @@ Deno.test('validar: largos máximos', () => {
   assert.equal(validarCreateWorker({ ...base, telefono: 123 }).ok, false);
 });
 
+Deno.test('teléfono: solo números, espacios, +, - y paréntesis (6 a 20); vacío permitido', () => {
+  const base = { email: 'a@b.co', password: 'abcdefgh', nombre: 'Ana' };
+  for (const ok of ['+54 (11) 4567-8901', '123456', '12345678901234567890']) {
+    assert.equal(validarCreateWorker({ ...base, telefono: ok }).ok, true, ok);
+  }
+  for (const vacio of ['', '   ', null, undefined]) {
+    const r = validarCreateWorker({ ...base, telefono: vacio });
+    assert.equal(r.ok, true);
+    if (r.ok) assert.equal(r.value.telefono, null);
+  }
+  const malos = ['llamar mañana', '12345', '123456789012345678901', '📮123456', 'x'.repeat(500), '12345.67'];
+  for (const mal of malos) {
+    const r = validarCreateWorker({ ...base, telefono: mal });
+    assert.equal(r.ok, false, mal);
+    if (!r.ok) assert.match(r.error, /telefono/);
+  }
+});
+
 Deno.test('400 de payload inválido dice qué campo falla (mensaje en el cuerpo)', async () => {
   const { handler } = armar('admin');
   const mensaje = async (c: unknown) => ((await (await handler(post(c))).json()) as { error: string }).error;
