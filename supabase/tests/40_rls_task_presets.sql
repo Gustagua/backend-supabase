@@ -44,7 +44,8 @@ SELECT is((SELECT nombre FROM pileteria.task_presets WHERE id = 9501), 'Preset p
 SELECT is((SELECT obligatorio FROM pileteria.task_preset_items WHERE id = 9601), false,
   'piletero no modifica ni borra task_preset_items');
 
--- Supervisor: tampoco escribe (pendiente de G-02: hoy solo admin)
+-- Supervisor: tampoco escribe. Cristian decidió el 21/12/2026 que el supervisor edita los presets de sus cuentas, pero
+-- `task_presets` no está atada a una cuenta: el alcance es una pendiente §3 de #74 y mientras tanto la escritura es solo del admin.
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000d4', true);
 SELECT cmp_ok((SELECT count(*)::int FROM pileteria.task_presets), '>', 0, 'supervisor lee task_presets');

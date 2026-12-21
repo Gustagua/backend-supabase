@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Carril de contrato en el CI (.forgejo/workflows/contrato.yml): la cola de reportes REAL del mobile
+# Carril de contrato (ya NO corre en el CI: Cristian sacó el job el 21/12/2026, backend-supabase#74; el carril se corre en local con
+# `bash bin/contrato.sh` del mobile). Este script quedó como la variante sin Docker anidado de ese carril: la cola de reportes REAL del mobile
 # (test/contrato/ de front-pileteria-pileteros-mobile) contra el backend DE ESTE PR.
 #
 #   CONTRATO_MOBILE_DIR=/ruta/al/mobile bash scripts/contrato-ci.sh

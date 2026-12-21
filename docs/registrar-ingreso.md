@@ -24,6 +24,7 @@ Respuesta correcta (`jsonb`): `estado` (`registrado` o `ya_estaba`), `ya_estaba`
 - **Hotel**: la entrada exige que el hotel esté asignado al piletero (`worker.user_cuentas`). La salida hereda el hotel de su entrada y debe ser el mismo; si la entrada no existe y el hotel no es suyo, responde `hotel_no_asignado` (esperar no lo arregla).
 - **Salida anterior a su entrada**, o de otro hotel: `valor_fuera_de_rango`.
 - Un `visita_id` que ya usa otro piletero: `dato_repetido` (no se lee ni se pisa lo ajeno).
+- **Quién**: solo un piletero (o un admin) registra entradas y salidas (decisión de Cristian del 21/12/2026, «Ingresos»). Otro rol, aunque tenga el hotel, recibe `42501` `forbidden` (403: sesión válida sin permiso; el contrato lo clasifica «inválido» y se informa). El admin puede registrar en cualquier hotel; el piletero, solo en los de sus cuentas.
 
 ## Errores
 
@@ -39,4 +40,4 @@ Forma del contrato §2.1: `RAISE EXCEPTION` con SQLSTATE propio, `message` = có
 
 ## Lo que no cambia
 
-El insert directo en `pileteria.ingresos` (política `pileteria_ingresos_insert_piletero`) sigue funcionando para las apps viejas; se cierra cuando se retiren (auditoría §7). Los disparadores de `ingresos` (pareja entrada/salida, notificación) siguen aplicando a las dos vías.
+El insert directo en `pileteria.ingresos` (política `pileteria_ingresos_insert_piletero_o_admin`: piletero con el hotel en sus cuentas, o admin) sigue funcionando para las apps viejas; se cierra cuando se retiren (auditoría §7). Los disparadores de `ingresos` (pareja entrada/salida, notificación) siguen aplicando a las dos vías.

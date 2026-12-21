@@ -30,7 +30,7 @@ Siempre `POST` con cuerpo JSON. El teléfono no conoce R2: hace el `PUT` a la di
 2. **Tamaño atado**: se firma el tamaño declarado (`Content-Length`). Al confirmar, el servidor consulta el objeto y, si no pesa lo declarado, lo **borra** y responde `tamano_no_coincide` (409): el teléfono vuelve a medir el archivo y lo declara de nuevo. Mientras la foto no esté confirmada, un `subir` con otro tamaño (o tipo) **reemplaza** al declarado y borra el objeto anterior. No hay tope de tamaño (decisión de Cristian).
 3. **Solo si no existe**: el `PUT` lleva `If-None-Match: *` firmado; si el objeto ya está, R2 responde 412 y el teléfono pasa a confirmar.
 4. **Tipo atado**: el `Content-Type` va firmado y solo se aceptan los tipos de imagen de arriba.
-5. **Límite de firmas por usuario**: se cuentan fotos **nuevas** firmadas en la última hora en el registro (no filas de `reporte_imagenes`); reintentar una foto que ya está en el registro no gasta cupo. Por defecto **300 por hora** (`SIGN_UPLOAD_V3_MAX_FIRMAS_POR_HORA`): admite la ráfaga de un día entero sin señal (más de 100 fotos). Al excederlo, **429** con `Retry-After` (segundos hasta que la firma más vieja salga de la hora) y `retry_after` en el cuerpo.
+5. **Límite de firmas por usuario**: se cuentan fotos **nuevas** firmadas en la última hora en el registro (no filas de `reporte_imagenes`); reintentar una foto que ya está en el registro no gasta cupo. Por defecto **100 por hora** (`SIGN_UPLOAD_V3_MAX_FIRMAS_POR_HORA`; decisión de Cristian del 21/12/2026: «100 estaba bien»). Al excederlo, **429** con `Retry-After` (segundos hasta que la firma más vieja salga de la hora) y `retry_after` en el cuerpo.
 6. **Sin respaldo en Supabase Storage**: si R2 no responde, la respuesta es `almacenamiento_no_disponible` (503, reintentar). No hay fallback.
 7. **La foto queda hecha al confirmar**, no al terminar el `PUT`.
 
@@ -64,19 +64,19 @@ Una fila por `(piletero_id, foto_id)`: `reporte_local_id`, `clave`, `url`, `tipo
 | `fotos_confirmar` | La pasa a `subida` y, si su reporte ya la declaró, a `vinculada` |
 | `fotos_descartar` | La pasa a `descartada` (y su fila en el reporte); no toca una foto ya vinculada |
 | `fotos_marcar_faltante` | Su objeto ya no está: vuelve a `firmada` (y su fila en el reporte, a `pendiente`) |
-| `fotos_subidas_huerfanas(plazo)` | Lista lo subido y sin vincular pasado el plazo (30 días por defecto), nunca si ya existe un reporte con su clave. Es lo que usa la limpieza de #26; solo lista |
+| `fotos_subidas_huerfanas(plazo)` | Lista lo subido y sin vincular pasado el plazo (3 días por defecto), nunca si ya existe un reporte con su clave. Es lo que usa la limpieza de #26; solo lista |
 | `vincular_foto_declarada` (disparador) | Al insertarse una foto `pendiente` en `reporte_imagenes`: si ya está subida la vincula; si el piletero la descartó antes, la da por descartada |
 
 **Llegue primero la que llegue**: el reporte (`submit_reporte_v2`) declara los ids de sus fotos y no las espera. Si la foto ya estaba subida, el disparador la vincula en el acto; si se sube después, `confirmar` la vincula. Un candado por piletero hace que los dos caminos, si corren a la vez, no se pierdan.
 
-**Plazo de la limpieza (R2-09 / #26)**: una foto subida y sin vincular no es huérfana antes del plazo (su reporte puede tardar días: el teléfono no se abrió o el reporte necesita atención). `fotos_subidas_huerfanas` usa **30 días** por defecto, el que propone el informe de sincronización; el número se confirma con #26, que lo pasa como parámetro: Cristian decidió **3 días** el 21/12/2026 (la limpieza, `scripts/r2/limpiar-huerfanos.sh`, ya lo pasa; el valor por defecto de la función cambia en #74).
+**Plazo de la limpieza (R2-09 / #26)**: una foto subida y sin vincular no es huérfana antes del plazo (su reporte puede tardar días: el teléfono no se abrió o el reporte necesita atención). `fotos_subidas_huerfanas` usa **3 días** por defecto: Cristian lo decidió el 21/12/2026 («3 días, alto flujo»; el informe de sincronización proponía 30). La limpieza (`scripts/r2/limpiar-huerfanos.sh`, #26) lo pasa además como parámetro. La función solo lista: el borrado real necesita el OK de Cristian.
 
 ## Variables de entorno de la versión 3
 
 | Variable | Default | Para qué |
 |---|---|---|
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_BASE`, `R2_REGION`, `R2_S3_HOST` | — | Las mismas de v1/v2. `R2_PUBLIC_BASE` arma la `url` que queda en `reporte_imagenes` al vincular. Sin ellas: `almacenamiento_no_disponible` |
-| `SIGN_UPLOAD_V3_MAX_FIRMAS_POR_HORA` | `300` | Límite de fotos nuevas firmadas por usuario por hora |
+| `SIGN_UPLOAD_V3_MAX_FIRMAS_POR_HORA` | `100` | Límite de fotos nuevas firmadas por usuario por hora |
 | `SIGN_UPLOAD_V3_URL_TTL_SECONDS` | `900` | Vida de la dirección prefirmada (máximo 3600) |
 | `SIGN_UPLOAD_V3_FIRMAR_TAMANO` | `true` | Firma el `Content-Length`. Apagar solo si la prueba manual dice que R2 no lo acepta |
 | `SIGN_UPLOAD_V3_SOLO_SI_NO_EXISTE` | `true` | Pide `If-None-Match: *`. Apagar solo si la prueba manual dice que no funciona |

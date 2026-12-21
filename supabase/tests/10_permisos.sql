@@ -31,17 +31,16 @@
 -- PARTE 3 · Llamadas. Las RPC que `authenticated` puede ejecutar se llaman de verdad con cada rol y se
 -- compara el resultado (ok, 42501, o el código de error que devuelve la RPC en su JSON).
 --
--- HALLAZGOS que la matriz fija tal como están hoy (ver el cuerpo del PR y el archivo de pendientes). H1 y H2 siguen
--- pendientes de Cristian; H3 y H4 ya están decididos:
---   H1  pileteria.ingresos: la política INSERT solo exige piletero_id = auth.uid(); no mira rol ni cuenta.
---   H2  pileteria.submit_reporte: admite a cualquier usuario con la piscina en una de sus cuentas
---       (también un supervisor), mientras que el INSERT directo en reportes exige is_piletero().
---   Resueltos por decisión de Cristian (no son hallazgos abiertos):
+-- HALLAZGOS: ninguno abierto. Todos resueltos por decisión de Cristian:
+--   H1  (21/12/2026, «Ingresos») pileteria.ingresos: solo un piletero registra entradas y salidas, y solo en hoteles de sus
+--       cuentas (política INSERT: is_piletero() y cuenta_id en my_cuenta_ids()); el admin, en cualquiera.
+--   H2  (21/12/2026, «Reportar») también el supervisor de la cuenta envía reportes: submit_reporte, submit_reporte_v2 y el
+--       INSERT directo en reportes aceptan piletero o supervisor con la piscina en sus cuentas, más el admin.
 --   H3  worker.profiles: cada usuario actualiza su propia fila, pero solo nombre, apellido, telefono y avatar_url
 --       (GRANT UPDATE por columna; activo, email y metadata solo el admin, con update_worker_profile).
 --   H4  audit.reporte_log: cerrado a propósito (sin GRANT SELECT) hasta que una pantalla lo necesite.
 BEGIN;
-SELECT plan(103);
+SELECT plan(106);
 
 -- ───────────────────────────── Fixtures (como postgres) ─────────────────────────────
 INSERT INTO auth.users (id) VALUES
@@ -202,7 +201,7 @@ INSERT INTO matriz (tabla, fx, sel, ins, upd, del, ins_sql) VALUES
   $q$INSERT INTO notifications.user_preferences (user_id) VALUES (public.current_uid()) ON CONFLICT (user_id) DO UPDATE SET device_info = '{}'::jsonb$q$),
  ('pileteria.catalog_versions', 'true', 'NTTTTT', 'NNNNNN', 'NNNNNN', 'NNNNNN',
   $q$INSERT INTO pileteria.catalog_versions (catalog) VALUES ('fx')$q$),
- ('pileteria.ingresos', 'true', 'NPPPNT', 'NSSSSS', 'NNNNNT', 'NNNNNT',   -- H1: cualquier autenticado inserta el suyo, de cualquier cuenta
+ ('pileteria.ingresos', 'true', 'NPPPNT', 'NSNNNS', 'NNNNNT', 'NNNNNT',   -- H1 (decidido): piletero en sus cuentas, o admin
   $q$INSERT INTO pileteria.ingresos (visita_id, piletero_id, cuenta_id, tipo) VALUES (gen_random_uuid(), public.current_uid(), '10000000-0000-0000-0000-00000000000a', 'entrada')$q$),
  ('pileteria.medicion_tipos', 'id IN (99001, 99002)', 'NTTTTT', 'NNNNNS', 'NNNNNT', 'NNNNNT',
   $q$INSERT INTO pileteria.medicion_tipos (codigo, nombre, tipo_dato) VALUES ('fx_nuevo', 'Fx nuevo', 'decimal')$q$),
@@ -232,7 +231,7 @@ INSERT INTO matriz (tabla, fx, sel, ins, upd, del, ins_sql) VALUES
   $q$INSERT INTO pileteria.reporte_mediciones (reporte_id, medicion_tipo_id, valor_decimal) VALUES (9101, 99001, 20)$q$),
  ('pileteria.reporte_tareas', 'true', 'NPPPNT', 'NSNNNS', 'NNNNNT', 'NNNNNT',
   $q$INSERT INTO pileteria.reporte_tareas (reporte_id, tarea_id) VALUES (9101, 99002)$q$),
- ('pileteria.reportes', 'id IN (9103, 9104)', 'NPPPNT', 'NSNNNS', 'NNNPNN', 'NNNNNT',
+ ('pileteria.reportes', 'id IN (9103, 9104)', 'NPPPNT', 'NSNSNS', 'NNNPNN', 'NNNNNT',   -- H2 (decidido): también el supervisor de la cuenta
   $q$INSERT INTO pileteria.reportes (piscina_id, piletero_id) VALUES (9001, public.current_uid())$q$),
  ('pileteria.sync_changes', 'true', 'NPPPPT', 'NNNNNN', 'NNNNNN', 'NNNNNN',
   $q$INSERT INTO pileteria.sync_changes (tipo_entidad, accion) VALUES ('fx', 'I')$q$),
@@ -512,9 +511,9 @@ SELECT is_empty(
 -- Cada llamada corre en una subtransacción que se revierte.
 CREATE TEMP TABLE llamadas (id int PRIMARY KEY, descr text, sql text, esperado text);
 INSERT INTO llamadas VALUES
- (1, 'update_worker_profile: solo admin',
+ (1, 'update_worker_profile del piletero A: admin y el supervisor de su cuenta',   -- «Sup. edita» (21/12/2026)
   $q$SELECT 'ok' FROM (SELECT public.update_worker_profile('00000000-0000-0000-0000-0000000000b2'::uuid, '{"nombre":"X"}'::jsonb)) s$q$,
-  'err:42501|err:42501|err:42501|err:42501|err:42501|ok'),
+  'err:42501|err:42501|err:42501|ok|err:42501|ok'),
  (2, 'get_cuenta_ingresos_stats(cuenta A): admin y supervisor de A',
   $q$SELECT 'ok' FROM (SELECT count(*) FROM pileteria.get_cuenta_ingresos_stats('10000000-0000-0000-0000-00000000000a', now() - interval '30 days', now())) s$q$,
   'err:42501|err:42501|err:42501|ok|err:42501|ok'),
@@ -563,7 +562,7 @@ INSERT INTO llamadas VALUES
  (17, 'can_add_product_to_report en el reporte 9101: solo su dueño',
   $q$SELECT coalesce((pileteria.can_add_product_to_report(9101))->>'reason', 'ok')$q$,
   'err:42501|ok|NOT_OWNER|NOT_OWNER|NOT_OWNER|NOT_OWNER'),
- (18, 'submit_reporte en la piscina 9001 (cuenta A): quien tenga la cuenta, o admin',   -- H2
+ (18, 'submit_reporte en la piscina 9001 (cuenta A): piletero o supervisor con la cuenta, o admin',   -- H2 (decidido)
   $q$SELECT CASE WHEN r->>'success' = 'true' THEN 'ok' ELSE coalesce(r->>'detail', r->>'error') END
      FROM (SELECT pileteria.submit_reporte(9001, 'fx-llamada', 'bueno')::jsonb AS r) s$q$,
   'err:42501|ok|42501|ok|42501|ok'),
@@ -621,7 +620,16 @@ INSERT INTO llamadas VALUES
   'err:42501|err:42501|err:42501|err:42501|err:42501|err:42501'),
  (48, 'worker.profiles: nadie se cambia metadata por la API',
   $q$UPDATE worker.profiles SET metadata = '{}'::jsonb WHERE id = public.current_uid() RETURNING 'ok'$q$,
-  'err:42501|err:42501|err:42501|err:42501|err:42501|err:42501');
+  'err:42501|err:42501|err:42501|err:42501|err:42501|err:42501'),
+ (49, 'update_worker_profile del piletero B (cuenta B): solo admin; el supervisor de A no',   -- «Sup. edita» (21/12/2026)
+  $q$SELECT 'ok' FROM (SELECT public.update_worker_profile('00000000-0000-0000-0000-0000000000c3'::uuid, '{"nombre":"X"}'::jsonb)) s$q$,
+  'err:42501|err:42501|err:42501|err:42501|err:42501|ok'),
+ (50, 'registrar_ingreso en la cuenta A: el piletero A (que la tiene) y el admin; el supervisor no',   -- H1 (decidido)
+  $q$SELECT 'ok' FROM (SELECT pileteria.registrar_ingreso(gen_random_uuid(), 'entrada', '10000000-0000-0000-0000-00000000000a', now())) s$q$,
+  'err:42501|ok|err:PT422|err:42501|err:42501|ok'),
+ (51, 'submit_reporte_v2 en la piscina 9001 (cuenta A): piletero o supervisor con la cuenta, o admin',   -- H2 (decidido)
+  $q$SELECT 'ok' FROM (SELECT pileteria.submit_reporte_v2(9001, 'fx-llamada-v2', 'bueno')) s$q$,
+  'err:42501|ok|err:PT422|ok|err:42501|ok');
 
 CREATE TEMP TABLE obs_l (id int, rol text, res text);
 GRANT SELECT ON llamadas TO anon, authenticated;

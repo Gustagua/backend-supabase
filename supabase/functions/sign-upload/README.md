@@ -55,6 +55,6 @@ Seleccion de version (v1 y v2):
 
 ### Runtime (v3)
 
-- `SIGN_UPLOAD_V3_MAX_FIRMAS_POR_HORA` (opcional, default `300`)
+- `SIGN_UPLOAD_V3_MAX_FIRMAS_POR_HORA` (opcional, default `100`)
 - `SIGN_UPLOAD_V3_URL_TTL_SECONDS` (opcional, default `900`)
 - `SIGN_UPLOAD_V3_FIRMAR_TAMANO` y `SIGN_UPLOAD_V3_SOLO_SI_NO_EXISTE` (opcionales, default `true`; ver `docs/sign-upload-v3.md`)
