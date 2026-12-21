@@ -154,13 +154,13 @@ USO_REAL
 
 # ---------------------------------------------------------------- create-user.sh
 USO_FALSO
-U1=11111111-1111-1111-1111-111111111111; R1=22222222-2222-2222-2222-222222222222; R2=33333333-3333-3333-3333-333333333333
+U1=11111111-1111-1111-1111-111111111111; R1=2; R2=1
 C1=44444444-4444-4444-4444-444444444444
 LOCAL_ENV=(env SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_SERVICE_ROLE_KEY=clave-de-prueba USER_PASSWORD=secreto123)
 export FAKE_RESP="GET /auth/v1/health 200 {}
 POST /auth/v1/admin/users 200 {\"id\":\"$U1\",\"email\":\"ana@example.com\"}
 POST /rest/v1/profiles 201 [{\"id\":\"$U1\"}]
-GET /rest/v1/roles 200 [{\"id\":\"$R1\",\"codigo\":\"piletero\"},{\"id\":\"$R2\",\"codigo\":\"admin\"}]
+GET /rest/v1/roles 200 [{\"id\":$R1,\"codigo\":\"piletero\"},{\"id\":$R2,\"codigo\":\"admin\"}]
 POST /rest/v1/user_roles 201 []
 POST /rest/v1/user_cuentas 201 []"
 : > "$FAKE_LOG"
@@ -171,8 +171,8 @@ no_tiene "secreto123" "no imprime la contraseña"
 no_tiene "clave-de-prueba" "no imprime la clave"
 LOG="$(cat "$FAKE_LOG")"; SAL="$LOG"
 tiene "\"id\":\"$U1\",\"nombre\":\"Ana\",\"email\":\"ana@example.com\",\"activo\":true,\"apellido\":\"O\\\"Brien\"" "el perfil lleva el id de Auth y escapa las comillas"
-tiene "\"user_id\":\"$U1\",\"role_id\":\"$R1\"" "asigna el primer rol"
-tiene "\"user_id\":\"$U1\",\"role_id\":\"$R2\"" "asigna el segundo rol"
+tiene "\"user_id\":\"$U1\",\"role_id\":$R1}" "asigna el rol piletero con su id numérico (worker.roles.id es BIGINT)"
+tiene "\"user_id\":\"$U1\",\"role_id\":$R2}" "asigna el rol admin con su id numérico"
 tiene "\"cuenta_id\":\"$C1\",\"es_principal\":true" "la primera cuenta es la principal"
 tiene "H Content-Profile: worker" "escribe en el schema worker"
 tiene '"password":"secreto123"' "crea el usuario de Auth con la contraseña del entorno"
@@ -190,6 +190,23 @@ POST /auth/v1/admin/users 422 {"msg":"exists"}'
 correr "${LOCAL_ENV[@]}" bash scripts/create-user.sh worker --email ana@example.com --nombre Ana --si
 sale_mal "create-user.sh worker avisa si el email ya existe"
 tiene "ya existe" "dice que el email ya existe"
+export FAKE_RESP="GET /auth/v1/health 200 {}
+POST /auth/v1/admin/users 200 {\"id\":\"$U1\"}
+POST /rest/v1/profiles 201 []
+GET /rest/v1/roles 200 [{\"id\":2,\"codigo\":\"piletero\"}]
+POST /rest/v1/user_roles 201 []"
+correr "${LOCAL_ENV[@]}" bash scripts/create-user.sh worker --email ana@example.com --nombre Ana --roles piletero,admin --si
+sale_mal "create-user.sh worker falla (no sale 0) si un rol no existe en worker.roles"
+tiene "el rol admin no existe" "dice cuál rol falta"
+export FAKE_RESP="GET /auth/v1/health 200 {}
+POST /auth/v1/admin/users 200 {\"id\":\"$U1\"}
+POST /rest/v1/profiles 201 []
+GET /rest/v1/roles 200 [{\"id\":2,\"codigo\":\"piletero\"}]
+POST /rest/v1/user_roles 403 {\"message\":\"denegado\"}"
+correr "${LOCAL_ENV[@]}" bash scripts/create-user.sh worker --email ana@example.com --nombre Ana --si
+sale_mal "create-user.sh worker falla si no se puede asignar un rol"
+export FAKE_RESP='GET /auth/v1/health 200 {}
+POST /auth/v1/admin/users 422 {"msg":"exists"}'
 correr "${LOCAL_ENV[@]}" bash scripts/create-user.sh worker --email ana@example.com --nombre Ana --roles superadmin --si
 sale_mal "rechaza un rol que no existe"
 correr "${LOCAL_ENV[@]}" bash scripts/create-user.sh worker --email no-es-email --nombre Ana --si
@@ -222,7 +239,8 @@ sale_mal "--nube exige https"
 export FAKE_RESP="GET /auth/v1/health 200 {}
 POST /auth/v1/admin/users 200 {\"id\":\"$U1\"}
 POST /rest/v1/profiles 201 []
-GET /rest/v1/roles 200 []"
+GET /rest/v1/roles 200 [{\"id\":7,\"codigo\":\"piletero\"}]
+POST /rest/v1/user_roles 201 []"
 correr env SUPABASE_URL=https://abcdefghij.supabase.co SUPABASE_SERVICE_ROLE_KEY=clave-nube USER_PASSWORD=secreto123 bash scripts/create-user.sh worker --email a@b.com --nombre Ana --nube --si
 sale_con 0 "--nube con https y clave por variable crea el worker"
 no_tiene "clave-nube" "no imprime la clave de la nube"

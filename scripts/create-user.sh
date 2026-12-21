@@ -144,10 +144,18 @@ if [ "$TIPO_USUARIO" = worker ]; then
   echo "  [3/4] Asignando roles..."
   rest GET "roles?codigo=in.($ROLES)&select=id,codigo" "" worker leer
   [[ "$API_CODIGO" == 2* ]] || die "No se pudieron leer los roles (HTTP $API_CODIGO): $API_CUERPO"
-  for rid in $(printf '%s' "$API_CUERPO" | grep -o '"id" *: *"[0-9a-fA-F-]*"' | sed 's/.*"\([0-9a-fA-F-]*\)"$/\1/'); do
-    rest POST user_roles "{\"user_id\":\"$AUTH_ID\",\"role_id\":\"$rid\"}" worker
-    [[ "$API_CODIGO" == 2* ]] || echo "        ! no se pudo asignar el rol $rid (HTTP $API_CODIGO)"
+  # worker.roles.id es BIGINT (PostgREST lo da como número); si algún día fuera UUID, también sirve.
+  roles_db="$API_CUERPO"
+  fallos_roles=0
+  for codigo in ${ROLES//,/ }; do
+    fila="$(printf '%s' "$roles_db" | sed 's/},[[:space:]]*{/}\n{/g' | grep "\"codigo\" *: *\"$codigo\"" | head -n 1 || true)"
+    rid="$(printf '%s' "$fila" | sed -n 's/.*"id" *: *"\{0,1\}\([0-9]\{1,\}\|[0-9a-fA-F-]\{36\}\)"\{0,1\}[,}].*/\1/p')"
+    if [ -z "$rid" ]; then echo "        ! el rol $codigo no existe en worker.roles"; fallos_roles=$((fallos_roles + 1)); continue; fi
+    case "$rid" in *[!0-9]*) rid_json="\"$rid\"" ;; *) rid_json="$rid" ;; esac
+    rest POST user_roles "{\"user_id\":\"$AUTH_ID\",\"role_id\":$rid_json}" worker
+    if [[ "$API_CODIGO" != 2* ]]; then echo "        ! no se pudo asignar el rol $codigo (HTTP $API_CODIGO)"; fallos_roles=$((fallos_roles + 1)); fi
   done
+  [ "$fallos_roles" = 0 ] || die "El usuario $AUTH_ID quedó creado pero con $fallos_roles rol(es) sin asignar: revisalo (los roles se asignan a mano en worker.user_roles)."
   echo "        Roles: $ROLES"
   echo "  [4/4] Asignando cuentas..."
   principal=true
