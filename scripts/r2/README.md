@@ -170,6 +170,27 @@ Códigos de salida: `0` bajo el umbral · `1` **alerta** (umbral superado: dice 
 
 **Programada**: `.forgejo/workflows/r2-crecimiento.yml` corre todos los lunes a las 12:00 UTC (y a mano con «Run workflow»): revisa el umbral y, el primer lunes del mes, deja además el informe en el log del job. Si supera el umbral el job queda en rojo y avisa a Sentry. **Falta, de Cristian** (secrets y variables del repo en Forgejo, nunca en el código): `CF_ACCOUNT_ID`, `CF_API_TOKEN`, `R2_BUCKET` y, para que avise a Sentry, `SENTRY_DSN`; la variable `R2_UMBRAL_GB` solo si se quiere un umbral distinto de los 8 GB. Mientras falten los tres primeros el job avisa y termina en verde sin consultar nada. Como alternativa sin CI, un cron en una PC con las mismas variables.
 
+## Aviso de uso de Image Transformations (`transformaciones.ts`)
+
+La web de supervisores arma miniaturas con Cloudflare Image Transformations (`/cdn-cgi/image/…`; front-pileteria-supervisores-web#9). El plan Free incluye **5.000 transformaciones únicas por mes**; al pasarlas, las nuevas devuelven el error 9422 y la web cae a la foto original. Decisión de Cristian del 21/12/2026 («Prender, con aviso cerca del tope»): se prenden y se avisa al **80 %** (4.000).
+
+`transformaciones.ts` (Deno, solo lectura) consulta la analítica de Cloudflare (GraphQL, dataset de cuenta `imagesUniqueTransformationsAccumulatedSinceStartOfMonth`: únicas acumuladas desde el inicio del mes, por día) y toma la última fecha del mes en curso. Sin datos del mes cuenta 0.
+
+```sh
+CF_ACCOUNT_ID=<id de la cuenta> CF_API_TOKEN=<token> \
+  deno run --allow-env --allow-net scripts/r2/transformaciones.ts [--solo-alerta]
+```
+
+| Variable | Qué es |
+|---|---|
+| `CF_ACCOUNT_ID`, `CF_API_TOKEN` | Las mismas de `crecimiento.ts` (token **Account Analytics: Read**, solo lectura). Obligatorias. |
+| `CF_TRANSFORMACIONES_UMBRAL` | Umbral de aviso (entero). Sin definirla rige **4000** (80 % de 5.000). El aviso salta al **llegar** al umbral. |
+| `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | Opcionales: adónde se manda la alerta (`function=cf-transformaciones`). |
+
+Códigos de salida: `0` bajo el umbral · `1` **alerta** (dice cuántas van, cuántas quedan y qué hacer) · `2` configuración o consulta fallida. `--solo-alerta` no imprime nada mientras todo esté bien. El conteo es el de Cloudflare: cada combinación de imagen de origen y parámetros cuenta una vez por mes calendario (`format` y `quality` no cuentan), y se reinicia el día 1. Los datos pueden demorar unas horas, y las transformaciones hechas con el binding de Workers pueden no aparecer en la analítica (no se usan acá).
+
+**Programada**: el mismo workflow de crecimiento (`.forgejo/workflows/r2-crecimiento.yml`, lunes 12:00 UTC) tiene un paso aparte que corre aunque el de R2 falle; solo necesita `CF_ACCOUNT_ID` y `CF_API_TOKEN` (no `R2_BUCKET`). Si faltan, avisa y termina en verde. **Falta, de Cristian**: que el token de analíticas exista como secret (ya lo pide la alerta de R2) y, opcionalmente, la variable `CF_TRANSFORMACIONES_UMBRAL`. **No probado contra Cloudflare real**: los nombres del dataset y de sus campos salen del esquema público de la API GraphQL de Cloudflare; confirmarlos en la primera corrida a mano («Run workflow»).
+
 ## Papelera del archivado del histórico (`lifecycle-papelera.sh`) y su prueba en un bucket de prueba
 
 El job de archivado (`archivar-fotos-historico`, #27, `docs/archivado-historico.md`) copia lo que elimina a `_papelera/<clave>` antes de borrar el original. `lifecycle-papelera.sh` pone la regla de lifecycle que vacía ese prefijo a los **7 días** (decisión de Cristian). **Por defecto solo informa**; `--aplicar` agrega la regla con `wrangler r2 bucket lifecycle add` (solo `list` y `add`: nunca `set` ni `replace`, que pisan todas las reglas), no la duplica y la vuelve a leer para confirmarla.
@@ -183,4 +204,4 @@ R2_BUCKET=<bucket> bash scripts/r2/lifecycle-papelera.sh --aplicar   # agrega la
 
 ## Pruebas
 
-`deno test --allow-env scripts/r2/` prueba `crecimiento.ts` sin red (con un `fetch` falso: consulta, informe, umbral, alerta a Sentry y errores) y `prueba-archivado.ts` contra un S3 falso que recalcula la firma SigV4 de cada pedido. `bash scripts/test-r2.sh` (también corre en `bin/check.sh` y en el CI) prueba el análisis, el cruce, la regla de la papelera (con un `wrangler` falso) y el backfill de bytes (también contra la base del check, con datos de prueba que borra al terminar) con datos sintéticos, los scripts con un `rclone` y un `psql` falsos, y las consultas SQL contra la base del check con datos de prueba en una transacción de solo lectura que se deshace.
+`deno test --allow-env scripts/r2/` prueba `crecimiento.ts` y `transformaciones.ts` sin red (con un `fetch` falso: consulta, informe, umbral, alerta a Sentry y errores) y `prueba-archivado.ts` contra un S3 falso que recalcula la firma SigV4 de cada pedido. `bash scripts/test-r2.sh` (también corre en `bin/check.sh` y en el CI) prueba el análisis, el cruce, la regla de la papelera (con un `wrangler` falso) y el backfill de bytes (también contra la base del check, con datos de prueba que borra al terminar) con datos sintéticos, los scripts con un `rclone` y un `psql` falsos, y las consultas SQL contra la base del check con datos de prueba en una transacción de solo lectura que se deshace.

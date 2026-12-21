@@ -241,9 +241,9 @@ INSERT INTO matriz (tabla, fx, sel, ins, upd, del, ins_sql) VALUES
   $q$INSERT INTO pileteria.tareas (nombre) VALUES ('Fx tarea nueva')$q$),
  ('pileteria.tareas_piscina', 'id >= 99000', 'NPPPNT', 'NNNNNS', 'NNNNNT', 'NNNNNT',
   $q$INSERT INTO pileteria.tareas_piscina (tarea_id, piscina_id) VALUES (99002, 9004)$q$),
- ('pileteria.task_preset_items', 'id >= 99000', 'NTTTTT', 'NNNNNS', 'NNNNNT', 'NNNNNT',
+ ('pileteria.task_preset_items', 'id >= 99000', 'NTTTTT', 'NNNSNS', 'NNNTNT', 'NNNTNT',   -- presets comunes: admin y cualquier supervisor escriben (21/12, #90)
   $q$INSERT INTO pileteria.task_preset_items (preset_id, tarea_id) VALUES (99001, 99002)$q$),
- ('pileteria.task_presets', 'id >= 99000', 'NTTTTT', 'NNNNNS', 'NNNNNT', 'NNNNNT',
+ ('pileteria.task_presets', 'id >= 99000', 'NTTTTT', 'NNNSNS', 'NNNTNT', 'NNNTNT',
   $q$INSERT INTO pileteria.task_presets (nombre) VALUES ('Fx preset nuevo')$q$),
  ('public.app_versions', 'true', 'NTTTTT', 'NNNNNS', 'NNNNNT', 'NNNNNT',
   $q$INSERT INTO public.app_versions (app_code, platform, min_version, latest_version) VALUES ('fx', 'web', '1.0.0', '1.0.0')$q$),

@@ -1,14 +1,19 @@
-# Informe mensual y alerta de crecimiento del bucket de fotos de R2 (issue #22, R2-13). Solo lectura: una consulta GraphQL a la analítica
-# de Cloudflare (scripts/r2/crecimiento.ts; doc en scripts/r2/README.md, sección «Alerta de crecimiento»).
+# Informe mensual y alerta de crecimiento del bucket de fotos de R2 (issue #22, R2-13) y aviso de uso de Image Transformations (issue #90).
+# Solo lectura: una consulta GraphQL a la analítica de Cloudflare por cada cosa (scripts/r2/crecimiento.ts y scripts/r2/transformaciones.ts;
+# doc en scripts/r2/README.md, secciones «Alerta de crecimiento» y «Aviso de uso de Image Transformations»).
 #
-# Cuándo corre: todos los lunes a las 12:00 UTC. Cada lunes revisa el umbral y, si lo supera, falla (job en rojo) y avisa a Sentry. El
-# primer lunes de cada mes (día 1 a 7) además deja el informe completo de GB y objetos en el log del job; también se puede correr a mano
-# («Run workflow»), y a mano siempre imprime el informe. Un workflow programado solo corre desde la rama por defecto del repo.
+# Cuándo corre: todos los lunes a las 12:00 UTC. Cada lunes revisa los dos umbrales y, si alguno se supera, falla (job en rojo) y avisa a
+# Sentry. El primer lunes de cada mes (día 1 a 7) además deja los informes completos en el log del job; también se puede correr a mano
+# («Run workflow»), y a mano siempre imprime los informes. Un workflow programado solo corre desde la rama por defecto del repo.
+# Los dos pasos son independientes: si el de R2 queda en rojo, el de transformaciones igual corre.
 #
 # Qué necesita (de Cristian, en Configuración del repo → Actions; nunca en el repo):
-#   Secrets:   CF_ACCOUNT_ID, CF_API_TOKEN (token con «Account Analytics: Read»), R2_BUCKET, SENTRY_DSN (opcional)
-#   Variables: R2_UMBRAL_GB (el umbral; sin ella rige el umbral de 8 GB), SENTRY_ENVIRONMENT (opcional)
-# Mientras falten CF_ACCOUNT_ID, CF_API_TOKEN o R2_BUCKET el job avisa (::warning::) y termina en verde sin consultar nada.
+#   Secrets:   CF_ACCOUNT_ID, CF_API_TOKEN (token con «Account Analytics: Read», el mismo para los dos), R2_BUCKET (solo el paso de R2),
+#              SENTRY_DSN (opcional)
+#   Variables: R2_UMBRAL_GB (el umbral de R2; sin ella rige el de 8 GB), CF_TRANSFORMACIONES_UMBRAL (sin ella rige 4000, el 80 % de las
+#              5.000 transformaciones únicas gratis del mes), SENTRY_ENVIRONMENT (opcional)
+# Mientras falten CF_ACCOUNT_ID o CF_API_TOKEN el job avisa (::warning::) y termina en verde sin consultar nada; si solo falta R2_BUCKET,
+# se omite el paso de R2 (con aviso) y el de transformaciones corre.
 name: r2-crecimiento
 
 on:
@@ -31,6 +36,7 @@ jobs:
       CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
       R2_BUCKET: ${{ secrets.R2_BUCKET }}
       R2_UMBRAL_GB: ${{ vars.R2_UMBRAL_GB }}
+      CF_TRANSFORMACIONES_UMBRAL: ${{ vars.CF_TRANSFORMACIONES_UMBRAL }}
       SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
       SENTRY_ENVIRONMENT: ${{ vars.SENTRY_ENVIRONMENT }}
       EVENTO: ${{ github.event_name }}
@@ -39,11 +45,18 @@ jobs:
         id: config
         run: |
           set -euo pipefail
-          if [ -z "$CF_ACCOUNT_ID" ] || [ -z "$CF_API_TOKEN" ] || [ -z "$R2_BUCKET" ]; then
-            echo "::warning::Faltan los secrets CF_ACCOUNT_ID, CF_API_TOKEN o R2_BUCKET: no se consulta R2 (configurarlos es de Cristian; ver scripts/r2/README.md)."
+          if [ -z "$CF_ACCOUNT_ID" ] || [ -z "$CF_API_TOKEN" ]; then
+            echo "::warning::Faltan los secrets CF_ACCOUNT_ID o CF_API_TOKEN: no se consulta Cloudflare (configurarlos es de Cristian; ver scripts/r2/README.md)."
             echo "listo=no" >> "$GITHUB_OUTPUT"
+            echo "r2=no" >> "$GITHUB_OUTPUT"
           else
             echo "listo=si" >> "$GITHUB_OUTPUT"
+            if [ -z "$R2_BUCKET" ]; then
+              echo "::warning::Falta el secret R2_BUCKET: no se consulta el crecimiento de R2 (sí el uso de Image Transformations)."
+              echo "r2=no" >> "$GITHUB_OUTPUT"
+            else
+              echo "r2=si" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
       - name: Herramientas (git)
@@ -54,6 +67,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates git
 
       - name: Checkout
+        id: checkout
         if: steps.config.outputs.listo == 'si'
         env:
           TOKEN: ${{ github.token }}
@@ -74,7 +88,7 @@ jobs:
           git checkout -q FETCH_HEAD
 
       - name: Informe y alerta de R2
-        if: steps.config.outputs.listo == 'si'
+        if: steps.config.outputs.r2 == 'si'
         env:
           DENO_DIR: /tmp/deno
         run: |
@@ -83,3 +97,15 @@ jobs:
           MODO="--solo-alerta"
           if [ "$EVENTO" != "schedule" ] || [ "$(date -u +%-d)" -le 7 ]; then MODO=""; fi
           deno run --allow-env --allow-net scripts/r2/crecimiento.ts $MODO
+
+      # Aviso de uso de Image Transformations (issue #90): una vez por semana, para avisar a tiempo dentro del mes. Corre aunque el paso de
+      # R2 haya quedado en rojo (always()), pero solo si el checkout salió bien.
+      - name: Uso de Image Transformations
+        if: always() && steps.config.outputs.listo == 'si' && steps.checkout.outcome == 'success'
+        env:
+          DENO_DIR: /tmp/deno
+        run: |
+          set -euo pipefail
+          MODO="--solo-alerta"
+          if [ "$EVENTO" != "schedule" ] || [ "$(date -u +%-d)" -le 7 ]; then MODO=""; fi
+          deno run --allow-env --allow-net scripts/r2/transformaciones.ts $MODO
