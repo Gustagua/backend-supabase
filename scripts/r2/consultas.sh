@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Corre las consultas SQL de solo lectura de scripts/r2/sql/ (01 a 12) contra la base y muestra los resultados agregados.
+# Corre las consultas SQL de solo lectura de scripts/r2/sql/ (01 a 13) contra la base y muestra los resultados agregados.
 # La sesión se abre en modo SOLO LECTURA (default_transaction_read_only): aunque una consulta escribiera, Postgres la rechaza.
 #
 # Uso:   R2_DB_URL='postgresql://…' bash scripts/r2/consultas.sh

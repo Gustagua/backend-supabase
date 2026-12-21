@@ -2,7 +2,7 @@
 
 Scripts para medir cuánto ocupan las fotos en Cloudflare R2, cómo crecen y si el bucket y la base coinciden. Es la medición que valida los supuestos de volumen y costo de la auditoría de R2 (R2-01) y responde Q9 (datos reales) y Q10 (¿las fotos viejas están en este bucket?).
 
-**Todo es de solo lectura.** Los scripts usan únicamente `rclone size` y `rclone lsf`, y consultas `SELECT` en una sesión de Postgres de solo lectura. No borran, no copian, no mueven ni escriben nada en el bucket ni en la base. Las pruebas del repo (`scripts/test-r2.sh`, parte de `bin/check.sh`) lo verifican.
+**La medición es de solo lectura** (las excepciones, con su flag explícito, son `limpiar-huerfanos.sh --borrar` y `backfill-bytes.sh --aplicar`, más abajo). Los scripts de medición usan únicamente `rclone size` y `rclone lsf`, y consultas `SELECT` en una sesión de Postgres de solo lectura. No borran, no copian, no mueven ni escriben nada en el bucket ni en la base. Las pruebas del repo (`scripts/test-r2.sh`, parte de `bin/check.sh`) lo verifican.
 
 **Ningún secreto va al repo ni a la salida.** Las claves de R2 viven en la config local de `rclone` (en tu PC) y la cadena de conexión de la base en una variable de entorno. Las listas que dejan los scripts llevan rutas con ids de usuarios: quedan en `r2-salida/` (ignorada por git) y **no se pegan en un issue ni en un chat**; lo que se comparte son los resúmenes agregados.
 
@@ -36,7 +36,7 @@ Deja `r2-salida/r2-inventario.csv` (ruta;bytes;fecha-hora por objeto) y `resumen
 
 ### 3. Consultas SQL de la base
 
-Los archivos de `scripts/r2/sql/` (`01` a `12`) son `SELECT` de una sola sentencia; la primera línea de cada uno es su título. Hay dos formas de correrlos:
+Los archivos de `scripts/r2/sql/` (`01` a `13`) son `SELECT` de una sola sentencia; la primera línea de cada uno es su título. Hay dos formas de correrlos:
 
 - **SQL Editor de Supabase**: pegá cada archivo y corrélo.
 - **Desde la PC**, con la cadena de conexión de Supabase (*Project Settings → Database*) en una variable de entorno, nunca en un archivo del repo ni en un mensaje:
@@ -61,6 +61,7 @@ Los archivos de `scripts/r2/sql/` (`01` a `12`) son `SELECT` de una sola sentenc
 | `10_estado_de_la_piscina_por_reporte` | Cuántos reportes serían «alerta». |
 | `11_retraso_de_sincronizacion` | Retraso entre la visita y su llegada al servidor (p50, p90, p99). |
 | `12_estado_de_las_fotos` | Estado de envío y de archivo de las fotos y los bytes registrados (vacíos hasta el backfill). |
+| `13_control_bytes_por_mes` | Control del backfill: por mes de alta, fotos vinculadas, cuántas tienen `bytes_original` y cuánto suman; la fila `TOTAL` es lo que se compara con el inventario. |
 
 ### 4. Cruce de huérfanos (R2 contra la base)
 
@@ -124,6 +125,27 @@ Salvaguardas (todas a la vez):
 
 **Registro de lo borrado**: `$SALIDA/limpieza-huerfanos.log`, una línea por objeto: `fecha;resultado;clase;ruta;bytes;fecha-del-objeto` con resultado `borrado`, `omitido-respaldo-fallido`, `omitido-ruta-invalida` o `error-borrado`. No cambia la base: los estados `huerfana` y `borrada` de `fotos_subidas` quedan para cuando se active el borrado.
 
+## Backfill de bytes de las fotos (`backfill-bytes.sh`)
+
+Completa `pileteria.reporte_imagenes.bytes_original` y `bytes_actual` (iguales: la foto todavía es la original) con el tamaño de cada objeto del inventario de R2 (columnas de `docs/ciclo-archivo-fotos.md`). **Solo lee el inventario** (el CSV del paso 2): no usa `rclone`, no necesita credenciales de R2 y no toca el bucket. Se corre a mano desde la PC (decisión Q11: «PC primero, cron después»).
+
+```sh
+# Dry-run (lo normal): lee la base en solo lectura, arma el plan y no escribe nada
+R2_HOSTS=<dominio público de R2> R2_DB_URL='postgresql://…' bash scripts/r2/backfill-bytes.sh
+# …o sin cadena de conexión: inventario y fotos (sql/92) exportadas del SQL Editor
+bash scripts/r2/backfill-bytes.sh r2-salida/r2-inventario.csv fotos.csv
+# Cargar los bytes (escribe en la base; hace falta un usuario con permiso, el `postgres` de Supabase):
+R2_HOSTS=<dominio público de R2> R2_DB_URL='postgresql://…' bash scripts/r2/backfill-bytes.sh --aplicar
+```
+
+- **Qué completa**: solo las fotos `vinculada` y `activa` cuyos bytes siguen sin cargar, cruzadas con el inventario por clave o, en las fotos viejas que solo tienen URL, por la ruta de la URL (mismas reglas y variables `R2_HOSTS` y `R2_PREFIJO_URL` que `reconciliar.sh`).
+- **Qué nunca toca**: un valor ya cargado (si difiere del inventario, la foto queda en `backfill-distintos.txt` y no se pisa), las `recomprimida` (su objeto ya no es el original), las `archivada`, las pendientes y descartadas, y las fotos sin objeto en el inventario (`backfill-sin-objeto.txt`) o con URL de otro host.
+- **Segunda corrida**: no cambia nada. El plan solo incluye lo que sigue sin cargar y el `UPDATE` repite esa condición, así que dos corridas seguidas (o una a medias) dejan la base igual.
+- **`--aplicar`**: una sola transacción (o se cargan todas o ninguna). La cadena de conexión no se imprime ni va al repo.
+- **Control**: al terminar con `--aplicar`, el script vuelve a sumar `bytes_original` en la base y lo compara con lo esperado según el inventario (sale con 1 si no coincide). La consulta `sql/13_control_bytes_por_mes.sql` da lo mismo por mes (fila `TOTAL`). El resumen muestra además cuánto del inventario tiene fila y cuánto no (huérfanos, `_papelera/`): con fila + sin fila = total del inventario. Los meses del control son los de alta de la fila; los del inventario, los de modificación del objeto, y pueden diferir en el límite del mes.
+
+Salida en `$SALIDA` (rutas con ids de usuarios: no las pegues en un issue ni en un chat): `plan-backfill-bytes.txt` (`id;bytes`), `backfill-sin-objeto.txt`, `backfill-distintos.txt` y, si consultó la base, `fotos-bytes.txt`.
+
 ## Alerta de crecimiento del bucket (informe mensual y umbral)
 
 `crecimiento.ts` (Deno) consulta la analítica de Cloudflare (GraphQL, dataset `r2StorageAdaptiveGroups`) y responde dos cosas: **cuántos GB y objetos tiene el bucket y cuánto creció en la ventana** (informe), y **si superó el umbral** (alerta). Solo lectura: no toca el bucket ni la base, y no necesita `rclone`.
@@ -150,4 +172,4 @@ Códigos de salida: `0` bajo el umbral · `1` **alerta** (umbral superado: dice 
 
 ## Pruebas
 
-`deno test --allow-env scripts/r2/` prueba `crecimiento.ts` sin red (con un `fetch` falso: consulta, informe, umbral, alerta a Sentry y errores). `bash scripts/test-r2.sh` (también corre en `bin/check.sh` y en el CI) prueba el análisis y el cruce con datos sintéticos, los scripts con un `rclone` y un `psql` falsos, y las consultas SQL contra la base del check con datos de prueba en una transacción de solo lectura que se deshace.
+`deno test --allow-env scripts/r2/` prueba `crecimiento.ts` sin red (con un `fetch` falso: consulta, informe, umbral, alerta a Sentry y errores). `bash scripts/test-r2.sh` (también corre en `bin/check.sh` y en el CI) prueba el análisis, el cruce y el backfill de bytes (también contra la base del check, con datos de prueba que borra al terminar) con datos sintéticos, los scripts con un `rclone` y un `psql` falsos, y las consultas SQL contra la base del check con datos de prueba en una transacción de solo lectura que se deshace.
