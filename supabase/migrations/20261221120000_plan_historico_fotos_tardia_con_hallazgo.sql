@@ -8,10 +8,13 @@
 -- texto o una medición fuera del rango ideal).
 --
 -- Qué cambia en pileteria.plan_historico_fotos(timestamptz) (misma firma, mismas columnas, mismos permisos):
---   · una foto tardía de una semana cerrada (su reporte pasó el margen de 30 días) cuyo reporte tiene hallazgo ya NO se
---     archiva: sale como accion = 'conservar', motivo = 'tardia_con_hallazgo', criterio = 'hallazgo' e
+--   · una foto tardía de una semana cerrada (su reporte pasó el margen de 30 días) cuyo reporte tiene hallazgo y que llegó
+--     DESPUÉS de cerrarse la semana (foto_historico_semana.procesada_en) ya NO se archiva: sale como accion = 'conservar', motivo = 'tardia_con_hallazgo', criterio = 'hallazgo' e
 --     imagen_id_conservada = ella misma (la foto que ya estaba conservada sigue siendo la suya, sin cambios);
---   · las tardías sin hallazgo se siguen archivando (semana_ya_cerrada), igual que antes;
+--   · las tardías sin hallazgo se siguen archivando (semana_ya_cerrada), igual que antes; y una foto con hallazgo que ya
+--     estaba cuando se cerró la semana y que el plan mandó archivar (se conservó otra) también sigue siendo de archivar: no
+--     se «rescata» por haber quedado vigente. «Llegó» = la fila de la foto (reporte_imagenes.created_at) o, si es posterior,
+--     su vinculación (fotos_subidas.vinculada_en);
 --   · la conservada de la semana se sigue mostrando como contexto cuando hay alguna tardía (con o sin hallazgo).
 -- Por eso una semana cerrada puede tener más de una fila 'conservar'; solo las de motivo 'tardia_con_hallazgo' son extra.
 --
@@ -53,6 +56,9 @@ AS $$
     SELECT ri.id AS f_imagen_id, ri.reporte_id AS f_reporte_id, r.piscina_id AS f_piscina_id,
            (date_trunc('week', r.realizado_en AT TIME ZONE 'America/Argentina/Buenos_Aires'))::date AS f_semana,
            r.realizado_en AS f_realizado_en, r.created_at AS f_reporte_creado_en,
+           -- cuándo apareció la foto para el servidor: la fila (ri.created_at) o, si es posterior, su vinculación con el objeto
+           GREATEST(ri.created_at, (SELECT fs.vinculada_en FROM pileteria.fotos_subidas fs
+                                    WHERE fs.piletero_id = r.piletero_id AND fs.foto_id = ri.foto_id)) AS f_llegada_en,
            (r.estado::text IN ('malo', 'muy_malo')
             OR btrim(COALESCE(r.observaciones, '')) <> ''
             OR EXISTS (SELECT 1 FROM pileteria.reporte_mediciones rm
@@ -102,7 +108,11 @@ AS $$
     JOIN elegidas e ON e.e_piscina_id = o.f_piscina_id AND e.e_semana = o.f_semana
   ),
   tardias AS (     -- semanas cerradas con una foto vigente conservada: las fotos que llegaron después (reporte pasó el margen)
-    SELECT c.f_imagen_id, c.f_reporte_id, c.f_piscina_id, c.f_semana, c.f_hallazgo,
+    SELECT c.f_imagen_id, c.f_reporte_id, c.f_piscina_id, c.f_semana,
+           -- Con hallazgo Y llegada después de cerrada la semana (procesada_en): solo esas son «tardías con hallazgo». Una foto
+           -- con hallazgo que ya estaba cuando se cerró y que el plan mandó archivar (porque se conservó otra) sigue siendo
+           -- una foto a archivar: no se «rescata» por quedar vigente.
+           (c.f_hallazgo AND c.f_llegada_en > s.procesada_en) AS t_con_hallazgo,
            s.imagen_id_conservada AS t_conservada, s.criterio AS t_criterio
     FROM completas c
     JOIN pileteria.foto_historico_semana s ON s.piscina_id = c.f_piscina_id AND s.semana = c.f_semana
@@ -114,10 +124,10 @@ AS $$
     -- Tardía sin hallazgo: se archiva. Tardía con hallazgo: también se queda («se conservan las dos», #73); la conservada
     -- de la semana no cambia y el criterio de esta foto es el hallazgo.
     SELECT t.f_imagen_id, t.f_reporte_id, t.f_piscina_id, t.f_semana,
-           CASE WHEN t.f_hallazgo THEN 'conservar' ELSE 'archivar' END AS p_accion,
-           CASE WHEN t.f_hallazgo THEN 'tardia_con_hallazgo' ELSE 'semana_ya_cerrada' END AS p_motivo,
-           CASE WHEN t.f_hallazgo THEN t.f_imagen_id ELSE t.t_conservada END AS p_conservada,
-           CASE WHEN t.f_hallazgo THEN 'hallazgo' ELSE t.t_criterio END AS p_criterio
+           CASE WHEN t.t_con_hallazgo THEN 'conservar' ELSE 'archivar' END AS p_accion,
+           CASE WHEN t.t_con_hallazgo THEN 'tardia_con_hallazgo' ELSE 'semana_ya_cerrada' END AS p_motivo,
+           CASE WHEN t.t_con_hallazgo THEN t.f_imagen_id ELSE t.t_conservada END AS p_conservada,
+           CASE WHEN t.t_con_hallazgo THEN 'hallazgo' ELSE t.t_criterio END AS p_criterio
     FROM tardias t
     UNION
     -- La conservada se muestra solo si hay alguna tardía en su semana (así el plan trae el contexto).
