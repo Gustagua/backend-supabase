@@ -408,6 +408,7 @@ INSERT INTO matriz_funcs VALUES
  ('notifications.delete_all_notifications(uuid)', 'I', '111'),
  ('notifications.delete_read_notifications(uuid)', 'I', '111'),
  ('notifications.get_unread(uuid,integer)', 'I', '111'),
+ ('notifications.invoke_archivar_fotos_historico(boolean)', 'D', '001'),
  ('notifications.invoke_check_overdue_tasks()', 'D', '001'),
  ('notifications.invoke_check_overdue_visits()', 'D', '001'),
  ('notifications.mark_all_as_read(uuid)', 'I', '111'),

@@ -562,6 +562,53 @@ EOF
   limpiar_bf
 fi
 
+# ---------------------------------------------------------------- regla de lifecycle de la papelera (wrangler falso, sin red ni credenciales)
+LC="$T/lifecycle"; mkdir -p "$LC"
+cat > "$LC/wrangler" <<WRANGLER_FALSO
+#!/usr/bin/env bash
+# wrangler falso: guarda las reglas en un archivo y anota cada llamada
+echo "\$*" >> "$LC/llamadas.log"
+[ -z "\${LC_FALLA:-}" ] || { echo "no autenticado" >&2; exit 1; }
+case "\$1 \$2 \$3" in
+  "r2 bucket lifecycle")
+    case "\$4" in
+      list) cat "$LC/reglas.txt" ;;
+      add) echo "name: \$7 prefix: \$9 expire-days: \${11}" >> "$LC/reglas.txt" ;;
+      *) echo "subcomando no esperado: \$4" >&2; exit 9 ;;
+    esac ;;
+  *) echo "comando no esperado: \$*" >&2; exit 9 ;;
+esac
+WRANGLER_FALSO
+chmod +x "$LC/wrangler"
+lc() { WRANGLER="$LC/wrangler" R2_BUCKET=fotos-prueba bash scripts/r2/lifecycle-papelera.sh "$@" 2>&1; }
+echo "name: otra-regla prefix: temporal/ expire-days: 30" > "$LC/reglas.txt"; : > "$LC/llamadas.log"
+SAL="$(lc)"; cod=$?
+[ "$cod" = 0 ] && ok "lifecycle: el informe sale con 0" || mal "lifecycle: informe salió $cod" "$SAL"
+tiene "MODO INFORME: no se cambió nada" "lifecycle: por defecto solo informa"
+tiene "borra lo que está bajo _papelera/ a los 7 días" "lifecycle: papelera de 7 días (decisión de Cristian)"
+[ "$(cat "$LC/reglas.txt")" = "name: otra-regla prefix: temporal/ expire-days: 30" ] && ok "lifecycle: el informe no agrega nada" || mal "lifecycle: el informe cambió las reglas" "$(cat "$LC/reglas.txt")"
+if grep -qE ' (set|replace|remove) ' "$LC/llamadas.log"; then mal "lifecycle: usó un subcomando que pisa o borra reglas" "$(cat "$LC/llamadas.log")"; else ok "lifecycle: nunca pisa ni borra reglas (solo list y add)"; fi
+SAL="$(lc --aplicar)"; cod=$?
+[ "$cod" = 0 ] && ok "lifecycle: --aplicar sale con 0" || mal "lifecycle: --aplicar salió $cod" "$SAL"
+tiene "regla papelera-historico aplicada" "lifecycle: confirma la regla leyéndola de nuevo"
+[ "$(cat "$LC/reglas.txt")" = "$(printf 'name: otra-regla prefix: temporal/ expire-days: 30\nname: papelera-historico prefix: _papelera/ expire-days: 7')" ] && ok "lifecycle: agrega la regla del prefijo _papelera/ a 7 días y deja las otras" || mal "lifecycle: reglas tras aplicar" "$(cat "$LC/reglas.txt")"
+SAL="$(lc --aplicar)"; cod=$?
+[ "$cod" = 0 ] && tiene "ya está en el bucket: no hago nada" "lifecycle: una segunda aplicación no cambia nada" || mal "lifecycle: segunda aplicación salió $cod" "$SAL"
+[ "$(grep -c papelera-historico "$LC/reglas.txt")" = 1 ] && ok "lifecycle: la regla no se duplica" || mal "lifecycle: regla duplicada" "$(cat "$LC/reglas.txt")"
+echo "name: otra-regla prefix: temporal/ expire-days: 30" > "$LC/reglas.txt"
+SAL="$(PAPELERA_DIAS=30 lc --aplicar)"; cod=$?
+[ "$cod" = 0 ] && grep -q 'prefix: _papelera/ expire-days: 30' "$LC/reglas.txt" && ok "lifecycle: PAPELERA_DIAS cambia el plazo" || mal "lifecycle: PAPELERA_DIAS" "$SAL"
+SAL="$(PAPELERA_DIAS=0 lc)"; cod=$?
+[ "$cod" = 2 ] && ok "lifecycle: un plazo de 0 días es un error de uso" || mal "lifecycle: plazo 0 salió $cod" "$SAL"
+SAL="$(PAPELERA_DIAS=abc lc)"; cod=$?
+[ "$cod" = 2 ] && ok "lifecycle: un plazo que no es número es un error de uso" || mal "lifecycle: plazo abc salió $cod" "$SAL"
+SAL="$(WRANGLER="$LC/wrangler" bash scripts/r2/lifecycle-papelera.sh 2>&1)"; cod=$?
+[ "$cod" = 2 ] && ok "lifecycle: sin R2_BUCKET es un error de uso" || mal "lifecycle: sin bucket salió $cod" "$SAL"
+SAL="$(lc --nada)"; cod=$?
+[ "$cod" = 2 ] && ok "lifecycle: una opción desconocida falla" || mal "lifecycle: opción desconocida salió $cod" "$SAL"
+SAL="$(LC_FALLA=1 lc --aplicar)"; cod=$?
+[ "$cod" = 1 ] && ok "lifecycle: si wrangler no puede leer las reglas, no aplica nada y falla" || mal "lifecycle: wrangler caído salió $cod" "$SAL"
+
 echo "1..$n"
 [ "$fallos" = 0 ] || { echo "# $fallos de $n pruebas fallaron"; exit 1; }
 echo "# $n pruebas ok"

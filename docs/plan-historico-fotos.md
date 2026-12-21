@@ -1,6 +1,6 @@
 # Plan del histórico de fotos (dry-run)
 
-Migración `20261221100000_plan_historico_fotos.sql` (issue #25, R2-07). Solo **calcula** qué fotos de más de 90 días se conservan y cuáles se pueden archivar: no archiva, no borra ni cambia ninguna fila. El job que lo ejecuta (con papelera) es el issue #27.
+Migración `20261221100000_plan_historico_fotos.sql` (issue #25, R2-07). Solo **calcula** qué fotos de más de 90 días se conservan y cuáles se pueden archivar: no archiva, no borra ni cambia ninguna fila. El job que lo ejecuta (con papelera) es el issue #27: `docs/archivado-historico.md`.
 
 Decisiones de Cristian (18/12/2026, ADR-009): pasados 90 días se conserva **una foto por pileta y semana**; la de un reporte con hallazgo y, si no hay, la más reciente. Semana de lunes a domingo en hora de Argentina; las semanas sin visitas no tienen foto. No hay marca «retener» (decisión del orquestador, 20/12/2026): el plan no lee ninguna.
 
