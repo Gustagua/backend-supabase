@@ -139,6 +139,10 @@ export class RepoFalso implements RepoArchivo {
     return Promise.resolve();
   }
 
+  registroPrevio(imagenId: number, accion: string, resultado: string): Promise<boolean> {
+    return Promise.resolve(this.log.some((l) => l.imagen_id === imagenId && l.accion === accion && l.resultado === resultado));
+  }
+
   pendientesDeBorrado(limite: number): Promise<PendienteBorrado[]> {
     return Promise.resolve(
       this.log

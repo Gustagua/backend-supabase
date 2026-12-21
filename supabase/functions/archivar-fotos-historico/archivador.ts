@@ -69,6 +69,17 @@ export interface RepoArchivo {
   registrar(entrada: EntradaRegistro): Promise<number>;
   actualizarRegistro(id: number, resultado: string, detalle: Record<string, unknown>): Promise<void>;
   pendientesDeBorrado(limite: number): Promise<PendienteBorrado[]>;
+  /** ¿Ya hay un registro de esa foto con esa acción y ese resultado? (para avisar una sola vez de una semana omitida). */
+  registroPrevio(imagenId: number, accion: string, resultado: string): Promise<boolean>;
+}
+
+/** Una semana que se salta porque su foto conservada no se puede verificar en R2 (se avisa una sola vez). */
+export interface SemanaOmitida {
+  readonly piscina_id: number;
+  readonly semana: string;
+  readonly imagen_id_conservada: number | null;
+  readonly motivo: string;
+  readonly fotos_omitidas: number;
 }
 
 export interface Opciones {
@@ -100,6 +111,8 @@ export interface Dependencias {
   readonly origen: ConfigOrigen;
   /** Reloj en milisegundos (inyectado para probar el presupuesto de tiempo). */
   readonly ahoraMs?: () => number;
+  /** Aviso (Sentry) de una semana omitida porque su conservada no está en R2: decisión de Cristian, una sola vez por semana. */
+  readonly avisarSemanaOmitida?: (semana: SemanaOmitida) => Promise<unknown>;
 }
 
 export type Detenida = 'tope' | 'presupuesto' | 'errores_seguidos' | null;
@@ -381,12 +394,25 @@ export async function ejecutar(deps: Dependencias, opciones: Opciones): Promise<
     if (falla !== null) {
       omitidas += g.fotos.length;
       tratadas += g.fotos.length;
-      await repo.registrar({
-        imagen_id: g.conservada ?? g.fotos[0].imagen_id,
-        accion: 'verificar_conservada',
-        resultado: 'omitida',
-        detalle: { piscina_id: g.piscina_id, semana: g.semana, motivo: falla, fotos_omitidas: g.fotos.length },
-      });
+      // La semana se salta entera (nada se borra ni se elige otra foto). Se registra y se avisa UNA sola vez: si ya hay un
+      // registro de una corrida anterior, esta corrida no repite ni el registro ni el aviso.
+      const imagenLog = g.conservada ?? g.fotos[0].imagen_id;
+      if (!(await repo.registroPrevio(imagenLog, 'verificar_conservada', 'omitida'))) {
+        const info: SemanaOmitida = {
+          piscina_id: g.piscina_id,
+          semana: g.semana,
+          imagen_id_conservada: g.conservada,
+          motivo: falla,
+          fotos_omitidas: g.fotos.length,
+        };
+        await repo.registrar({
+          imagen_id: imagenLog,
+          accion: 'verificar_conservada',
+          resultado: 'omitida',
+          detalle: { piscina_id: g.piscina_id, semana: g.semana, motivo: falla, fotos_omitidas: g.fotos.length },
+        });
+        await deps.avisarSemanaOmitida?.(info)?.catch(() => {});
+      }
       continue;
     }
 

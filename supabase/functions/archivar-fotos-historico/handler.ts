@@ -64,6 +64,12 @@ export function crearHandler(deps: ArchivarDeps): (req: Request) => Promise<Resp
         r2: dryRun ? null : deps.r2,
         origen: deps.origen,
         ahoraMs: deps.ahoraMs,
+        avisarSemanaOmitida: (s) =>
+          deps.reportarMensaje?.(
+            `archivar-fotos-historico: se salta la semana ${s.semana} de la piscina ${s.piscina_id} (${s.motivo}); no se borró nada de esa semana`,
+            req,
+            { ...s },
+          ) ?? Promise.resolve(),
       };
       const resumen: Resumen = await ejecutar(dependencias, opcionesDe(deps.limites, dryRun, pedido.limite));
       const parcial = resumen.errores > 0 || resumen.detenida === 'errores_seguidos';

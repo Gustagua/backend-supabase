@@ -43,7 +43,7 @@ Respuesta 200 (207 con `success: false` si hubo errores de R2 o la corrida se co
 
 ## Qué hace con cada foto (orden y garantías)
 
-1. **Foto conservada verificada.** Antes de tocar una semana se hace `HEAD` de su foto conservada en R2. Si no está, o no es un objeto de R2 (foto vieja del Storage propio), **la semana entera se omite**: no se copia ni se borra nada, no se cierra la semana y queda un registro `verificar_conservada / omitida` en `foto_historico_log`.
+1. **Foto conservada verificada.** Antes de tocar una semana se hace `HEAD` de su foto conservada en R2. Si no está, o no es un objeto de R2 (foto vieja del Storage propio), **la semana entera se omite**: no se copia ni se borra nada, no se elige otra foto, no se cierra la semana y queda un registro `verificar_conservada / omitida` en `foto_historico_log` y un aviso a Sentry, **una sola vez** por semana.
 2. **Se cierra la semana** (`foto_historico_semana`: foto que quedó y criterio). A partir de ahí no se reevalúa; lo que falte archivar de esa semana vuelve a salir en el plan como `semana_ya_cerrada`.
 3. **Copia a `_papelera/<clave>`** (COPY dentro del bucket) y **`HEAD` de la copia con el mismo tamaño** que el original. Si no coincide, no se sigue con esa foto.
 4. **Registro `borrado_pendiente`** en `foto_historico_log`, **marca `archivada`** en `reporte_imagenes` (`estado_archivo`, `archivada_en`; la fila y la `url` se conservan: la app muestra «Foto archivada»), **borrado del original** y registro final `ok`.
@@ -55,7 +55,7 @@ Cada paso se puede repetir y **una segunda corrida no cambia nada**: lo archivad
 
 Nunca borra: una fila `conservar` del plan (incluidas las «tardía con hallazgo»), un objeto sin fila en la base, un objeto de otro origen (Storage propio, otro host) ni algo que ya esté en `_papelera/`. Si la foto cambió de estado entre el plan y la marca, no se borra.
 
-**Límites por corrida:** tope de fotos (`ARCHIVO_TOPE_POR_EJECUCION`, 100; máximo duro 1000), presupuesto de tiempo (`ARCHIVO_PRESUPUESTO_MS`, 90 s; máximo 120 s, porque la Edge Function corta a los 150 s) y corte tras 3 errores de R2 seguidos. La primera vez habrá un atraso grande: se vacía llamándola de nuevo (a mano o con el cron diario) hasta que `quedan` sea 0. Una semana omitida (conservada ausente) vuelve a aparecer en cada corrida y deja un registro por corrida: se resuelve a mano mirando `foto_historico_log`.
+**Límites por corrida:** tope de fotos (`ARCHIVO_TOPE_POR_EJECUCION`, 100; máximo duro 1000), presupuesto de tiempo (`ARCHIVO_PRESUPUESTO_MS`, 90 s; máximo 120 s, porque la Edge Function corta a los 150 s) y corte tras 3 errores de R2 seguidos. La primera vez habrá un atraso grande: se vacía llamándola de nuevo (a mano o con el cron diario) hasta que `quedan` sea 0. Una semana omitida (conservada ausente en R2) vuelve a saltarse en cada corrida, pero **se registra y se avisa a Sentry una sola vez** (decisión de Cristian, «se conserva de más»: nunca elige otra foto ni borra nada de esa semana); se resuelve a mano mirando `foto_historico_log` (`verificar_conservada / omitida`).
 
 ## Variables de entorno de la función
 

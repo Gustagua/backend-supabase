@@ -158,3 +158,16 @@ Deno.test('un fallo inesperado es 500, se reporta y no filtra el mensaje', async
   assert.doesNotMatch(texto, /secreto/);
   assert.deepEqual(reportados, ['error:postgres: password=secreto']);
 });
+
+Deno.test('una semana omitida por conservada ausente se avisa a Sentry una sola vez entre corridas', async () => {
+  const r2 = new R2Falso({ 'reportes/u/2.jpg': 200 }); // falta la conservada (1)
+  const { handler, reportados } = armar({ r2 });
+  const j1 = await (await handler(pedir({ dry_run: false }))).json();
+  assert.equal(j1.omitidas, 1);
+  assert.equal(j1.errores, 0);
+  assert.equal(reportados.length, 1);
+  assert.match(reportados[0], /se salta la semana 2026-06-01 .*conservada_ausente_en_r2/);
+  await handler(pedir({ dry_run: false }));
+  assert.equal(reportados.length, 1, 'la segunda corrida no vuelve a avisar');
+  assert.equal(r2.objetos.get('reportes/u/2.jpg'), 200, 'no se borró nada');
+});

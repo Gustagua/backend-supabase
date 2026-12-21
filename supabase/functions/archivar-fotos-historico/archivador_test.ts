@@ -344,3 +344,42 @@ Deno.test('agruparPlan: agrupa por piscina y semana, ignora las filas conservar 
   assert.equal(g[1].cerrada, true);
   assert.equal(g[1].conservada, 9);
 });
+
+Deno.test('semana omitida (conservada ausente en R2): se avisa una sola vez, no cada corrida, y no se borra nada ni se elige otra foto', async () => {
+  const { repo, r2, deps } = escenario();
+  r2.objetos.delete(A(1));
+  const avisos: Array<{ piscina_id: number; semana: string; motivo: string; fotos_omitidas: number }> = [];
+  const conAviso = { ...deps, avisarSemanaOmitida: (s: (typeof avisos)[number]) => { avisos.push(s); return Promise.resolve(); } };
+
+  const r1 = await ejecutar(conAviso, real);
+  assert.equal(r1.omitidas, 2);
+  assert.equal(avisos.length, 1);
+  assert.deepEqual(avisos[0], { piscina_id: 1, semana: '2026-06-01', imagen_id_conservada: 1, motivo: 'conservada_ausente_en_r2', fotos_omitidas: 2 });
+  assert.equal(repo.log.length, 1);
+
+  const r2da = await ejecutar(conAviso, real);
+  assert.equal(r2da.omitidas, 2, 'la semana se vuelve a saltar');
+  assert.equal(avisos.length, 1, 'pero no se vuelve a avisar');
+  assert.equal(repo.log.length, 1, 'ni a registrar');
+  assert.deepEqual(r2.borrados(), []);
+  assert.equal(repo.semanas.length, 0, 'nunca se elige otra foto ni se cierra la semana');
+  assert.ok([...repo.fotos.values()].every((f) => f.estado_archivo === 'activa'));
+
+  // Otra semana con la conservada ausente: aviso propio.
+  repo.fotos.set(11, { id: 11, clave: A(11), url: null, estado_archivo: 'activa', bytes_original: 1, bytes_actual: 1 });
+  repo.fotos.set(12, { id: 12, clave: A(12), url: null, estado_archivo: 'activa', bytes_original: 1, bytes_actual: 1 });
+  repo.plan.push(
+    fila({ imagen_id: 12, accion: 'archivar', semana: '2026-06-08', imagen_id_conservada: 11 }),
+  );
+  await ejecutar(conAviso, real);
+  assert.equal(avisos.length, 2);
+  assert.equal(avisos[1].semana, '2026-06-08');
+});
+
+Deno.test('un fallo del aviso a Sentry no tira la corrida', async () => {
+  const { r2, deps } = escenario();
+  r2.objetos.delete(A(1));
+  const r = await ejecutar({ ...deps, avisarSemanaOmitida: () => Promise.reject(new Error('Sentry caído')) }, real);
+  assert.equal(r.omitidas, 2);
+  assert.equal(r.errores, 0);
+});

@@ -95,6 +95,18 @@ export function crearRepoSupabase(admin: SupabaseClient): RepoArchivo {
       if (error) throw falla('actualizar foto_historico_log', error);
     },
 
+    async registroPrevio(imagenId, accion, resultado) {
+      const { data, error } = await pileteria()
+        .from('foto_historico_log')
+        .select('id')
+        .eq('imagen_id', imagenId)
+        .eq('accion', accion)
+        .eq('resultado', resultado)
+        .limit(1);
+      if (error) throw falla('leer foto_historico_log', error);
+      return (data ?? []).length > 0;
+    },
+
     async pendientesDeBorrado(limite): Promise<PendienteBorrado[]> {
       const { data, error } = await pileteria()
         .from('foto_historico_log')
