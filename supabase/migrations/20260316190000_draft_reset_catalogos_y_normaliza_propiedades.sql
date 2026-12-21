@@ -1,13 +1,24 @@
--- DRAFT MIGRATION (pendiente de aprobacion)
+-- Reset de catalogos de stock (7 items simplificados) y normalizacion de propiedades de pileteria.
+--
 -- Objetivo:
--- 1) Limpiar catalogos de stock y resembrar con 7 items SIMPLIFICADOS (1 por tipo).
+-- 1) Dejar los catalogos de stock con 7 items SIMPLIFICADOS (1 por tipo).
 --    TEMPORAL: hasta implementacion del modulo de stock completo.
 --    Ver docs/STOCK_SIMPLIFICADO.md para detalles de la decision.
 -- 2) Normalizar propiedades de pileteria (unificar codigos legacy/new) y su mapeo a mediciones.
 --
--- IMPORTANTE:
--- - Entorno en desarrollo: esta migracion es destructiva para catalogos.
--- - Elimina relaciones en pileteria.reporte_items para permitir reset de stock.items.
+-- HISTORIA (issue #17, 21/12/2026): esta migracion nacio como borrador destructivo (DELETE de
+-- reporte_items, items, marcas, categorias, propiedades y propiedad_mediciones). Ya esta aplicada en los
+-- ambientes existentes (Supabase solo registra la version, no un checksum), asi que su contenido solo
+-- importa a los ambientes NUEVOS. Se la dejo sin ningun borrado y con el MISMO resultado final en una
+-- base desde cero:
+--   - los catalogos se reponen por UPSERT con los mismos ids (items, categorias, marcas) y por codigo
+--     (propiedades, propiedad_mediciones);
+--   - lo que antes se borraba se DESACTIVA (activo = false): marcas, categorias, items y propiedades que no
+--     son del conjunto simplificado/canonico. Quedan en la base, sin uso, y se pueden reactivar;
+--   - si el ambiente ya tiene reportes con productos (pileteria.reporte_items no esta vacia), los catalogos
+--     de stock existentes NO se pisan ni se desactivan: solo se agregan los que faltan. Nunca se borra
+--     ni se reescribe el historial de un piletero.
+-- Convencion de migraciones con borrados: docs/deploy.md, «Migraciones destructivas».
 
 BEGIN;
 
@@ -15,12 +26,9 @@ BEGIN;
 -- A) RESET + RESEED DE STOCK
 -- ============================================================================
 
--- Evita bloqueos por FK: reporte_items referencia stock.items con ON DELETE RESTRICT.
-DELETE FROM pileteria.reporte_items;
-
-DELETE FROM stock.items;
-DELETE FROM stock.marcas;
-DELETE FROM stock.categorias;
+-- Sin DELETE: los catalogos se reponen por UPSERT con los mismos ids y lo que sobra se desactiva.
+-- Los UPDATE de los ON CONFLICT y las desactivaciones solo corren si el ambiente NO tiene historial de
+-- productos en reportes (pileteria.reporte_items vacia): en una base desde cero siempre es asi.
 
 -- Categorias legacy esperadas (normalizadas, sin duplicados).
 INSERT INTO stock.categorias (id, nombre, descripcion, orden, activo)
@@ -31,13 +39,38 @@ VALUES
   (3, 'Ph', 'Reguladores de pH', 3, true),
   (4, 'Alguicida', 'Control de algas', 4, true),
   (5, 'Clarificador', 'Clarificadores de agua', 5, true),
-  (6, 'Antiespumante', 'Control de espuma', 6, true);
+  (6, 'Antiespumante', 'Control de espuma', 6, true)
+ON CONFLICT (id) DO UPDATE
+SET
+  nombre = EXCLUDED.nombre,
+  descripcion = EXCLUDED.descripcion,
+  orden = EXCLUDED.orden,
+  activo = EXCLUDED.activo
+WHERE NOT EXISTS (SELECT 1 FROM pileteria.reporte_items);
+
+UPDATE stock.categorias
+SET activo = false
+WHERE id NOT IN (1, 2, 3, 4, 5, 6)
+  AND activo
+  AND NOT EXISTS (SELECT 1 FROM pileteria.reporte_items);
 
 -- Una sola marca generica (temporal hasta modulo stock completo).
 INSERT INTO stock.marcas (id, nombre, descripcion, activo)
 OVERRIDING SYSTEM VALUE
 VALUES
-  (1, 'Sin Marca', 'Marca generica', true);
+  (1, 'Sin Marca', 'Marca generica', true)
+ON CONFLICT (id) DO UPDATE
+SET
+  nombre = EXCLUDED.nombre,
+  descripcion = EXCLUDED.descripcion,
+  activo = EXCLUDED.activo
+WHERE NOT EXISTS (SELECT 1 FROM pileteria.reporte_items);
+
+UPDATE stock.marcas
+SET activo = false
+WHERE id <> 1
+  AND activo
+  AND NOT EXISTS (SELECT 1 FROM pileteria.reporte_items);
 
 DO $$
 DECLARE
@@ -78,7 +111,29 @@ BEGIN
     (4, 3, 1, 'Sin Marca', v_l,  'pH +',          'producto', true, '{"simplificado": true}', true, true),
     (5, 3, 1, 'Sin Marca', v_l,  'pH -',          'producto', true, '{"simplificado": true}', true, true),
     (6, 6, 1, 'Sin Marca', v_l,  'Antiespumante', 'producto', true, '{"simplificado": true}', true, true),
-    (7, 5, 1, 'Sin Marca', v_l,  'Clarificador',  'producto', true, '{"simplificado": true}', true, true);
+    (7, 5, 1, 'Sin Marca', v_l,  'Clarificador',  'producto', true, '{"simplificado": true}', true, true)
+  ON CONFLICT (id) DO UPDATE
+  SET
+    categoria_id = EXCLUDED.categoria_id,
+    marca_id = EXCLUDED.marca_id,
+    marca = EXCLUDED.marca,
+    unidad_medida_id = EXCLUDED.unidad_medida_id,
+    nombre = EXCLUDED.nombre,
+    descripcion = NULL,
+    codigo = NULL,
+    concentracion = NULL,
+    tipo = EXCLUDED.tipo,
+    activo = EXCLUDED.activo,
+    metadata = EXCLUDED.metadata,
+    vendible = EXCLUDED.vendible,
+    stockeable = EXCLUDED.stockeable
+  WHERE NOT EXISTS (SELECT 1 FROM pileteria.reporte_items);
+
+  UPDATE stock.items
+  SET activo = false
+  WHERE id NOT IN (1, 2, 3, 4, 5, 6, 7)
+    AND activo
+    AND NOT EXISTS (SELECT 1 FROM pileteria.reporte_items);
 END $$;
 
 -- Re-sincronizar secuencias identity luego de inserts explicitos.
@@ -178,15 +233,10 @@ JOIN pileteria.propiedades pc ON pc.codigo = m.canon_code
 ON CONFLICT (propiedad_id, piscina_id) DO UPDATE
 SET metadata = EXCLUDED.metadata;
 
--- Quitar relaciones que quedaron colgando con codigos no canonicos.
-DELETE FROM pileteria.propiedades_piscina pp
-USING pileteria.propiedades p
-WHERE pp.propiedad_id = p.id
-  AND p.codigo NOT IN (SELECT codigo FROM tmp_prop_canon);
+-- Las relaciones con propiedades no canonicas se conservan (ya se copiaron a la canonica arriba): esas
+-- propiedades quedan desactivadas mas abajo.
 
--- Borrar mapeo anterior para reconstruirlo canonicamente.
-DELETE FROM pileteria.propiedad_mediciones;
-
+-- El mapeo propiedad -> mediciones se repone por UPSERT (sin vaciar la tabla primero).
 -- Mapeo propiedad -> mediciones (canonico)
 -- Base tratada: pH + cloro libre (no obligatorias)
 INSERT INTO pileteria.propiedad_mediciones (propiedad_id, medicion_tipo_id, obligatoria, orden)
@@ -194,7 +244,8 @@ SELECT p.id, mt.id, false, mt.orden
 FROM pileteria.propiedades p
 JOIN pileteria.medicion_tipos mt ON mt.codigo IN ('ph', 'cloro_libre')
 WHERE p.codigo = 'pileta'
-ON CONFLICT DO NOTHING;
+ON CONFLICT (propiedad_id, medicion_tipo_id) DO UPDATE
+SET obligatoria = EXCLUDED.obligatoria, orden = EXCLUDED.orden;
 
 -- Cloracion salina: sal + produccion (no obligatorias)
 INSERT INTO pileteria.propiedad_mediciones (propiedad_id, medicion_tipo_id, obligatoria, orden)
@@ -202,7 +253,8 @@ SELECT p.id, mt.id, false, mt.orden
 FROM pileteria.propiedades p
 JOIN pileteria.medicion_tipos mt ON mt.codigo IN ('sal_ppm', 'produccion_cloro')
 WHERE p.codigo = 'cloracion_salina'
-ON CONFLICT DO NOTHING;
+ON CONFLICT (propiedad_id, medicion_tipo_id) DO UPDATE
+SET obligatoria = EXCLUDED.obligatoria, orden = EXCLUDED.orden;
 
 -- Climatizada: temperatura (no obligatoria)
 INSERT INTO pileteria.propiedad_mediciones (propiedad_id, medicion_tipo_id, obligatoria, orden)
@@ -210,7 +262,8 @@ SELECT p.id, mt.id, false, mt.orden
 FROM pileteria.propiedades p
 JOIN pileteria.medicion_tipos mt ON mt.codigo = 'temperatura'
 WHERE p.codigo = 'climatizada'
-ON CONFLICT DO NOTHING;
+ON CONFLICT (propiedad_id, medicion_tipo_id) DO UPDATE
+SET obligatoria = EXCLUDED.obligatoria, orden = EXCLUDED.orden;
 
 -- Opcional para spa/jacuzzi: temperatura sugerida (no obligatoria)
 INSERT INTO pileteria.propiedad_mediciones (propiedad_id, medicion_tipo_id, obligatoria, orden)
@@ -218,11 +271,14 @@ SELECT p.id, mt.id, false, mt.orden
 FROM pileteria.propiedades p
 JOIN pileteria.medicion_tipos mt ON mt.codigo = 'temperatura'
 WHERE p.codigo = 'jacuzzi'
-ON CONFLICT DO NOTHING;
+ON CONFLICT (propiedad_id, medicion_tipo_id) DO UPDATE
+SET obligatoria = EXCLUDED.obligatoria, orden = EXCLUDED.orden;
 
--- Eliminar propiedades no canonicas tras migrar relaciones.
-DELETE FROM pileteria.propiedades
-WHERE codigo NOT IN (SELECT codigo FROM tmp_prop_canon);
+-- Desactivar (no borrar) las propiedades no canonicas tras migrar relaciones.
+UPDATE pileteria.propiedades
+SET activo = false, updated_at = NOW()
+WHERE codigo NOT IN (SELECT codigo FROM tmp_prop_canon)
+  AND activo;
 
 -- ============================================================================
 -- C) VERSIONADO DE CATALOGOS (forzar refresh por delta/full sync)

@@ -1,5 +1,5 @@
 -- =============================================================================
--- FIX: Trigger de notificaciones usa URL hardcodeada en vez de GUC variables
+-- FIX: Trigger de notificaciones resuelve la URL por GUC, Vault o setting interno (sin URL escrita a mano)
 -- En Supabase Cloud no se pueden setear app.settings.* desde el rol postgres.
 -- =============================================================================
 
@@ -18,7 +18,7 @@ BEGIN
   v_url := current_setting('app.settings.supabase_url', true);
   v_service_role_key := current_setting('app.settings.service_role_key', true);
 
-  -- Fallback: leer de vault si disponible, sino hardcodear URL del proyecto
+  -- Fallback: leer de vault si disponible
   IF v_url IS NULL OR v_url = '' THEN
     -- Intentar leer de supabase_functions internal (Supabase Cloud)
     BEGIN
@@ -31,12 +31,27 @@ BEGIN
     END;
   END IF;
 
-  -- Último fallback: URL hardcodeada del proyecto
+  -- Último fallback: setting interno de Supabase y, si no, el secreto de Vault BACK_URL.
+  -- (Issue #17: acá había la URL del proyecto de producción escrita a mano; ningún secreto ni URL de
+  -- proyecto va en una migración. Las migraciones 20260513120100 y 20260522000001 redefinen esta función.)
   IF v_url IS NULL OR v_url = '' THEN
-    v_url := coalesce(
-      nullif(current_setting('supabase.url', true), ''),
-      'https://nfpbxwlwidqtpuqofblh.supabase.co'
-    );
+    v_url := nullif(current_setting('supabase.url', true), '');
+  END IF;
+
+  IF v_url IS NULL OR v_url = '' THEN
+    BEGIN
+      SELECT decrypted_secret INTO v_url
+      FROM vault.decrypted_secrets
+      WHERE name = 'BACK_URL'
+      LIMIT 1;
+    EXCEPTION WHEN OTHERS THEN
+      NULL;
+    END;
+  END IF;
+
+  IF v_url IS NULL OR v_url = '' THEN
+    RAISE WARNING 'notify_ingreso_supervisors: URL del backend no resuelta; skip';
+    RETURN NEW;
   END IF;
 
   IF v_service_role_key IS NULL OR v_service_role_key = '' THEN
@@ -109,4 +124,4 @@ $$;
 COMMENT ON FUNCTION notifications.notify_ingreso_supervisors() IS
 'Trigger function que notifica a supervisores cuando un piletero registra entrada o salida.
 Llama a la Edge Function notify-ingreso via pg_net (fire-and-forget).
-Intenta resolver URL y key desde: GUC app.settings > vault > supabase.* internals > hardcoded.';
+Intenta resolver URL y key desde: GUC app.settings > vault > supabase.* internals.';
