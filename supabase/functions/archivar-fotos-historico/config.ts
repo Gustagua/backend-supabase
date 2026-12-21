@@ -26,7 +26,7 @@ export function leerLimites(env: { get(nombre: string): string | undefined }): L
     tope: entero(env.get('ARCHIVO_TOPE_POR_EJECUCION'), d.tope, 1, TOPE_MAXIMO),
     presupuestoMs: entero(env.get('ARCHIVO_PRESUPUESTO_MS'), d.presupuestoMs, 5_000, PRESUPUESTO_MAXIMO_MS),
     maxErroresSeguidos: entero(env.get('ARCHIVO_MAX_ERRORES_SEGUIDOS'), d.maxErroresSeguidos, 1, 50),
-    maxFilasPlan: entero(env.get('ARCHIVO_MAX_FILAS_PLAN'), d.maxFilasPlan, 100, 20_000),
+    maxFilasPlan: entero(env.get('ARCHIVO_MAX_FILAS_PLAN'), d.maxFilasPlan, 10, 1000),
     maxReanudar: entero(env.get('ARCHIVO_MAX_REANUDAR'), d.maxReanudar, 0, 500),
   };
 }

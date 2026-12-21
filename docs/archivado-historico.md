@@ -32,20 +32,25 @@ Respuesta 200 (207 con `success: false` si hubo errores de R2 o la corrida se co
 ```json
 {
   "success": true, "modo": "dry_run | ejecucion",
-  "plan": { "filas": 412, "truncado": false, "semanas": 38, "a_conservar": 120, "a_archivar": 292 },
+  "plan": { "filas": 292, "truncado": false, "semanas": 38, "a_archivar": 292 },
   "bytes": 1234567890, "fotos_sin_bytes": 0,
   "archivadas": 0, "omitidas": 0, "errores": 0, "reanudadas": 0,
   "quedan": 292, "detenida": null, "muestra": [ … ], "duration_ms": 1830
 }
 ```
 
-`bytes`: en dry-run, lo que se liberaría según la base (`bytes_actual` o `bytes_original`; `fotos_sin_bytes` cuenta las que todavía no tienen tamaño, ver `scripts/r2/backfill-bytes.sh`); en ejecución, lo archivado. `quedan`: fotos del plan que esta corrida no resolvió. `detenida`: `tope`, `presupuesto` (tiempo) o `errores_seguidos`; con cualquiera, la corrida siguiente continúa donde quedó.
+`bytes`: en dry-run, lo que se liberaría según la base (`bytes_actual` o `bytes_original`; `fotos_sin_bytes` cuenta las que todavía no tienen tamaño, ver `scripts/r2/backfill-bytes.sh`); en ejecución, lo archivado. `quedan`: fotos de la lectura que esta corrida no resolvió. `detenida`: `tope`, `presupuesto` (tiempo), `errores_seguidos` o `plan_truncado` (se hizo todo lo que traía la lectura pero el plan tiene más filas: `plan.truncado`); con cualquiera, hay que volver a llamar y la corrida siguiente continúa donde quedó.
+
+## Qué lee: `pileteria.historico_fotos_a_archivar()`
+
+El job no lee el plan entero: llama a `pileteria.historico_fotos_a_archivar(p_limite, p_ahora)` (solo `service_role`), que devuelve **solo las filas `archivar`** de `plan_historico_fotos()`, ordenadas por piscina y semana y con un tope de 1000 filas (el máximo de la API). La foto conservada de cada semana ya viene en cada fila (`imagen_id_conservada`). Esa función **no devuelve lo que una corrida anterior omitió** (registro `omitida` en `foto_historico_log`): semanas cuya conservada falta o no es de R2, fotos de otro origen, con objeto ausente o con objeto compartido. Así lo que se salta no ocupa la ventana ni tapa a las demás. Para reintentar algo omitido (por ejemplo después de restaurar la conservada) se borra su registro: `DELETE FROM pileteria.foto_historico_log WHERE accion IN ('archivar','verificar_conservada') AND resultado = 'omitida' AND imagen_id = <id>;`.
 
 ## Qué hace con cada foto (orden y garantías)
 
 1. **Foto conservada verificada.** Antes de tocar una semana se hace `HEAD` de su foto conservada en R2. Si no está, o no es un objeto de R2 (foto vieja del Storage propio), **la semana entera se omite**: no se copia ni se borra nada, no se elige otra foto, no se cierra la semana y queda un registro `verificar_conservada / omitida` en `foto_historico_log` y un aviso a Sentry, **una sola vez** por semana.
 2. **Se cierra la semana** (`foto_historico_semana`: foto que quedó y criterio). A partir de ahí no se reevalúa; lo que falte archivar de esa semana vuelve a salir en el plan como `semana_ya_cerrada`.
 3. **Copia a `_papelera/<clave>`** (COPY dentro del bucket) y **`HEAD` de la copia con el mismo tamaño** que el original. Si no coincide, no se sigue con esa foto.
+3b. **Objeto compartido.** `reporte_imagenes` no tiene unicidad sobre `url` ni `clave`: un reporte duplicado o una fila v1 repetida pueden apuntar al mismo objeto. Antes de copiar, el job pregunta qué otras filas usan esa clave (`pileteria.historico_filas_con_objeto`, confirmadas por el mismo resolvedor de claves que `sign-read`); si alguna **no archivada** la usa y no es otra de las fotos que se archivan en esa misma semana, **no toca el objeto** y deja un registro `omitida / objeto_compartido`. Así nunca se borra el objeto de la foto conservada. (Supone que las claves de R2 no llevan caracteres que una URL codifique salvo el espacio, como las que arma el servidor.)
 4. **Registro `borrado_pendiente`** en `foto_historico_log`, **marca `archivada`** en `reporte_imagenes` (`estado_archivo`, `archivada_en`; la fila y la `url` se conservan: la app muestra «Foto archivada»), **borrado del original** y registro final `ok`.
 
 Cada paso se puede repetir y **una segunda corrida no cambia nada**: lo archivado ya no sale en el plan, las semanas cerradas no se reevalúan y, si no hay nada que hacer, ni siquiera se llama a R2. Si el proceso cae a mitad:
@@ -53,9 +58,9 @@ Cada paso se puede repetir y **una segunda corrida no cambia nada**: lo archivad
 - antes de la marca: la foto vuelve a salir en el plan y se retoma (si la copia ya estaba con el mismo tamaño no se rehace; si el original ya no está pero la copia sí, se sigue);
 - después de la marca y antes del borrado: el registro queda en `borrado_pendiente` y la corrida siguiente lo retoma primero (verifica la copia y borra el original). Si la foto ya no está archivada (un admin la restauró), el registro pasa a `abandonada` y **no se borra nada**.
 
-Nunca borra: una fila `conservar` del plan (incluidas las «tardía con hallazgo»), un objeto sin fila en la base, un objeto de otro origen (Storage propio, otro host) ni algo que ya esté en `_papelera/`. Si la foto cambió de estado entre el plan y la marca, no se borra.
+Nunca borra: una fila `conservar` del plan (incluidas las «tardía con hallazgo»), un objeto sin fila en la base, un objeto de otro origen (Storage propio, otro host) ni algo que ya esté en `_papelera/`, ni un objeto que otra fila vigente todavía usa. Si la foto cambió de estado entre el plan y la marca, no se borra.
 
-**Límites por corrida:** tope de fotos (`ARCHIVO_TOPE_POR_EJECUCION`, 100; máximo duro 1000), presupuesto de tiempo (`ARCHIVO_PRESUPUESTO_MS`, 90 s; máximo 120 s, porque la Edge Function corta a los 150 s) y corte tras 3 errores de R2 seguidos. La primera vez habrá un atraso grande: se vacía llamándola de nuevo (a mano o con el cron diario) hasta que `quedan` sea 0. Una semana omitida (conservada ausente en R2) vuelve a saltarse en cada corrida, pero **se registra y se avisa a Sentry una sola vez** (decisión de Cristian, «se conserva de más»: nunca elige otra foto ni borra nada de esa semana); se resuelve a mano mirando `foto_historico_log` (`verificar_conservada / omitida`).
+**Límites por corrida:** tope de fotos (`ARCHIVO_TOPE_POR_EJECUCION`, 100; máximo duro 1000), presupuesto de tiempo (`ARCHIVO_PRESUPUESTO_MS`, 90 s; máximo 120 s, porque la Edge Function corta a los 150 s) y corte tras 3 errores de R2 seguidos. La primera vez habrá un atraso grande: se vacía llamándola de nuevo (a mano o con el cron diario) hasta que `quedan` sea 0. Una semana omitida (conservada ausente en R2) **se registra y se avisa a Sentry una sola vez** y deja de salir del plan (decisión de Cristian, «se conserva de más»: nunca elige otra foto ni borra nada de esa semana); se resuelve a mano mirando `foto_historico_log` (`verificar_conservada / omitida`) y, si corresponde, borrando ese registro para reintentar.
 
 ## Variables de entorno de la función
 
@@ -64,7 +69,7 @@ Nunca borra: una fila `conservar` del plan (incluidas las «tardía con hallazgo
 | `R2_ARCHIVO_ACCESS_KEY_ID`, `R2_ARCHIVO_SECRET_ACCESS_KEY` | **Token propio del archivado**, distinto del de subida (`R2_ACCESS_KEY_ID`) y del de lectura. **Nunca cae al de subida**: sin estas dos, no hay archivado. Permiso mínimo en Cloudflare: *Object Read & Write* limitado al bucket de las fotos (hace falta leer el origen, escribir la copia y borrar). |
 | `R2_BUCKET`, `R2_ACCOUNT_ID` (o `R2_S3_HOST`), `R2_REGION` | Los mismos que usa `sign-upload`. |
 | `R2_PUBLIC_BASE`, `SUPABASE_URL`, `SUPABASE_STORAGE_BUCKET` | Para sacar la clave de las fotos viejas que solo tienen `url` (igual que `sign-read`). |
-| `ARCHIVO_TOPE_POR_EJECUCION`, `ARCHIVO_PRESUPUESTO_MS`, `ARCHIVO_MAX_ERRORES_SEGUIDOS`, `ARCHIVO_MAX_FILAS_PLAN`, `ARCHIVO_MAX_REANUDAR` | Límites (opcionales; valores por defecto en `config.ts`). |
+| `ARCHIVO_TOPE_POR_EJECUCION`, `ARCHIVO_PRESUPUESTO_MS`, `ARCHIVO_MAX_ERRORES_SEGUIDOS`, `ARCHIVO_MAX_FILAS_PLAN` (hasta 1000), `ARCHIVO_MAX_REANUDAR` | Límites (opcionales; valores por defecto en `config.ts`). |
 | `SENTRY_DSN` y compañía | Como el resto de las funciones (`docs/observabilidad.md`). |
 
 Los secretos van como secrets de la función (`supabase secrets set …`), nunca en el repo ni en un comentario.
@@ -135,4 +140,4 @@ Cuando Cristian apruebe («Aprueba prod»), y en este orden:
 
 ## Despliegue
 
-Función nueva: ya está declarada en `supabase/config.toml` (`[functions.archivar-fotos-historico]`). La migración solo agrega el invocador. Con todo esto sin activar, desplegar no cambia nada en producción. Tests: `supabase/functions/archivar-fotos-historico/*_test.ts`, `supabase/functions/sign-upload/providers/sigv4_test.ts`, `scripts/r2/prueba-archivado_test.ts`, `scripts/test-r2.sh` (lifecycle) y `supabase/tests/9i_archivado_historico.sql`.
+Función nueva: ya está declarada en `supabase/config.toml` (`[functions.archivar-fotos-historico]`). La migración solo agrega el invocador y las dos funciones de lectura del job. Con todo esto sin activar, desplegar no cambia nada en producción. Tests: `supabase/functions/archivar-fotos-historico/*_test.ts`, `supabase/functions/sign-upload/providers/sigv4_test.ts`, `scripts/r2/prueba-archivado_test.ts`, `scripts/test-r2.sh` (lifecycle) y `supabase/tests/9i_archivado_historico.sql`.

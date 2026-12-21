@@ -112,7 +112,7 @@ Deno.test('dry_run:false sin el token de R2 del archivado: 503 y no hace nada', 
 });
 
 Deno.test('el límite del cuerpo baja el tope pero no lo sube por encima del de la función', async () => {
-  const lim = { ...OPCIONES_POR_DEFECTO, tope: 1, maxFilasPlan: 5000, maxReanudar: 5, presupuestoMs: 90_000, maxErroresSeguidos: 3 };
+  const lim = { ...OPCIONES_POR_DEFECTO, tope: 1, maxFilasPlan: 1000, maxReanudar: 5, presupuestoMs: 90_000, maxErroresSeguidos: 3 };
   const r2 = new R2Falso({ 'reportes/u/1.jpg': 1, 'reportes/u/2.jpg': 2, 'reportes/u/3.jpg': 3 });
   const repo = new RepoFalso([
     { id: 1, clave: 'reportes/u/1.jpg' },

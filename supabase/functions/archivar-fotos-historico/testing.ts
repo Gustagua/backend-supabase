@@ -97,11 +97,30 @@ export class RepoFalso implements RepoArchivo {
     }
   }
 
-  /** Como la función SQL: lo ya archivado no vuelve a salir en el plan. */
+  /**
+   * Como `pileteria.historico_fotos_a_archivar`: solo las filas archivar, sin lo ya archivado y sin lo que una corrida anterior omitió
+   * (registro `omitida` de la foto o de su semana), con tope.
+   */
   leerPlan(maxFilas: number): Promise<FilaPlan[]> {
+    const omitidaFoto = (id: number) => this.log.some((l) => l.imagen_id === id && l.accion === 'archivar' && l.resultado === 'omitida');
+    const omitidaSemana = (f: FilaPlan) =>
+      this.log.some((l) =>
+        l.accion === 'verificar_conservada' && l.resultado === 'omitida' && l.detalle?.piscina_id === f.piscina_id &&
+        l.detalle?.semana === f.semana
+      );
     return Promise.resolve(
-      this.plan.filter((f) => this.fotos.get(f.imagen_id)?.estado_archivo !== 'archivada').slice(0, maxFilas),
+      this.plan
+        .filter((f) =>
+          f.accion === 'archivar' && this.fotos.get(f.imagen_id)?.estado_archivo !== 'archivada' && !omitidaFoto(f.imagen_id) &&
+          !omitidaSemana(f)
+        )
+        .slice(0, maxFilas),
     );
+  }
+
+  /** Candidatas: las filas cuya clave o url contiene la clave. */
+  filasConObjeto(clave: string): Promise<FotoInfo[]> {
+    return Promise.resolve([...this.fotos.values()].filter((f) => f.clave === clave || (f.url ?? '').includes(clave)));
   }
 
   leerFotos(ids: readonly number[]): Promise<Map<number, FotoInfo>> {

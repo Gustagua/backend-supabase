@@ -103,6 +103,8 @@ export async function probar(
     marcar('sin la foto conservada no se borra nada', sinConservada.archivadas === 0 && intactos,
       `archivadas=${sinConservada.archivadas}, omitidas=${sinConservada.omitidas}`);
     await subir(config, k.conservada, cuerpo(tam.conservada), fetchFn, now);
+    // Una semana omitida no vuelve a salir del plan hasta que se borra su registro `omitida` (como haría un admin en la base real).
+    repo.log.splice(0);
 
     const r = await ejecutar(deps, real);
     marcar('primera corrida: archiva las dos fotos', r.archivadas === 2 && r.errores === 0, `archivadas=${r.archivadas}, errores=${r.errores}`);

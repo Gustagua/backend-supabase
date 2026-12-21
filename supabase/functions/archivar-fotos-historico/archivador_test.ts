@@ -29,7 +29,7 @@ Deno.test('dry_run: cuenta el plan, no toca R2 ni escribe nada en la base', asyn
   const { repo, deps } = escenario();
   const r = await ejecutar({ ...deps, r2: null }, seco);
   assert.equal(r.modo, 'dry_run');
-  assert.deepEqual(r.plan, { filas: 3, truncado: false, semanas: 1, a_conservar: 1, a_archivar: 2 });
+  assert.deepEqual(r.plan, { filas: 2, truncado: false, semanas: 1, a_archivar: 2 });
   assert.equal(r.bytes, 5000);
   assert.equal(r.fotos_sin_bytes, 0);
   assert.equal(r.archivadas, 0);
@@ -271,7 +271,6 @@ Deno.test('las fotos «tardía con hallazgo» (conservar) nunca se archivan ni s
   const r2 = new R2Falso({ [A(1)]: 1000, [A(8)]: 800 });
   const r = await ejecutar({ repo, r2, origen: ORIGEN }, real);
   assert.equal(r.plan.a_archivar, 0);
-  assert.equal(r.plan.a_conservar, 2);
   assert.deepEqual(r2.llamadas, []);
 });
 
@@ -345,7 +344,7 @@ Deno.test('agruparPlan: agrupa por piscina y semana, ignora las filas conservar 
   assert.equal(g[1].conservada, 9);
 });
 
-Deno.test('semana omitida (conservada ausente en R2): se avisa una sola vez, no cada corrida, y no se borra nada ni se elige otra foto', async () => {
+Deno.test('semana omitida (conservada ausente en R2): se avisa una sola vez y sale del plan; no se borra nada ni se elige otra foto', async () => {
   const { repo, r2, deps } = escenario();
   r2.objetos.delete(A(1));
   const avisos: Array<{ piscina_id: number; semana: string; motivo: string; fotos_omitidas: number }> = [];
@@ -358,8 +357,8 @@ Deno.test('semana omitida (conservada ausente en R2): se avisa una sola vez, no 
   assert.equal(repo.log.length, 1);
 
   const r2da = await ejecutar(conAviso, real);
-  assert.equal(r2da.omitidas, 2, 'la semana se vuelve a saltar');
-  assert.equal(avisos.length, 1, 'pero no se vuelve a avisar');
+  assert.equal(r2da.plan.a_archivar, 0, 'la semana omitida ya no sale del plan (no tapa a las demás)');
+  assert.equal(avisos.length, 1, 'y no se vuelve a avisar');
   assert.equal(repo.log.length, 1, 'ni a registrar');
   assert.deepEqual(r2.borrados(), []);
   assert.equal(repo.semanas.length, 0, 'nunca se elige otra foto ni se cierra la semana');
@@ -382,4 +381,78 @@ Deno.test('un fallo del aviso a Sentry no tira la corrida', async () => {
   const r = await ejecutar({ ...deps, avisarSemanaOmitida: () => Promise.reject(new Error('Sentry caído')) }, real);
   assert.equal(r.omitidas, 2);
   assert.equal(r.errores, 0);
+});
+
+Deno.test('dos filas con el mismo objeto: no se borra el objeto de la foto conservada (reporte duplicado)', async () => {
+  const repo = new RepoFalso([
+    { id: 1, clave: A(1), bytes: 1000 },
+    { id: 2, clave: A(1), bytes: 1000 }, // la conservada apunta al mismo objeto que la que se archiva
+    { id: 3, clave: null, url: `https://cdn.gustagua.test/${A(1)}`, bytes: 1000 }, // y una fila vieja, por url
+  ]);
+  repo.plan = [
+    fila({ imagen_id: 1, accion: 'archivar', imagen_id_conservada: 2 }),
+    fila({ imagen_id: 3, accion: 'archivar', imagen_id_conservada: 2 }),
+  ];
+  const r2 = new R2Falso({ [A(1)]: 1000 });
+  const deps = { repo, r2, origen: ORIGEN };
+  const r = await ejecutar(deps, real);
+  assert.equal(r.archivadas, 0);
+  assert.equal(r.omitidas, 2);
+  assert.equal(r2.objetos.get(A(1)), 1000, 'el objeto de la conservada sigue');
+  assert.deepEqual(r2.borrados(), []);
+  assert.equal([...r2.objetos.keys()].some((k) => k.startsWith('_papelera/')), false, 'ni copia a la papelera');
+  assert.ok([...repo.fotos.values()].every((f) => f.estado_archivo === 'activa'));
+  assert.deepEqual(repo.log.map((l) => [l.imagen_id, l.resultado, l.detalle?.motivo]), [[1, 'omitida', 'objeto_compartido'], [3, 'omitida', 'objeto_compartido']]);
+  // La corrida siguiente ya no las ve (quedaron omitidas) y no repite el registro.
+  const r2da = await ejecutar(deps, real);
+  assert.equal(r2da.plan.a_archivar, 0);
+  assert.equal(repo.log.length, 2);
+});
+
+Deno.test('dos filas de la MISMA semana que se archivan y comparten objeto: es la misma foto, se archiva sin perder la copia', async () => {
+  const repo = new RepoFalso([
+    { id: 1, clave: A(1), bytes: 1000 },
+    { id: 2, clave: A(2), bytes: 2000 },
+    { id: 3, clave: A(2), bytes: 2000 },
+  ]);
+  repo.plan = [
+    fila({ imagen_id: 2, accion: 'archivar' }),
+    fila({ imagen_id: 3, accion: 'archivar' }),
+  ];
+  const r2 = new R2Falso({ [A(1)]: 1000, [A(2)]: 2000 });
+  const r = await ejecutar({ repo, r2, origen: ORIGEN }, real);
+  assert.equal(r.archivadas, 2);
+  assert.equal(r2.objetos.has(A(2)), false);
+  assert.equal(r2.objetos.get(clavePapelera(A(2))), 2000);
+  assert.deepEqual(r2.violaciones, []);
+});
+
+Deno.test('lo que queda omitido no tapa al resto: con una ventana chica, la corrida siguiente llega a las fotos archivables', async () => {
+  const STORAGE = (n: number) => `http://sb.test/storage/v1/object/public/reportes/x/${n}.jpg`;
+  const repo = new RepoFalso([
+    { id: 11, clave: null, url: STORAGE(11) }, { id: 12, clave: null, url: STORAGE(12) }, // semana 1: la conservada no es de R2
+    { id: 21, clave: null, url: STORAGE(21) }, { id: 22, clave: null, url: STORAGE(22) }, // semana 2
+    { id: 31, clave: null, url: STORAGE(31) }, { id: 32, clave: null, url: STORAGE(32) }, // semana 3
+    { id: 1, clave: A(1), bytes: 1 }, { id: 2, clave: A(2), bytes: 2 },                    // semana buena
+  ]);
+  repo.plan = [
+    fila({ imagen_id: 12, accion: 'archivar', piscina_id: 1, imagen_id_conservada: 11 }),
+    fila({ imagen_id: 22, accion: 'archivar', piscina_id: 2, imagen_id_conservada: 21 }),
+    fila({ imagen_id: 32, accion: 'archivar', piscina_id: 3, imagen_id_conservada: 31 }),
+    fila({ imagen_id: 2, accion: 'archivar', piscina_id: 4, imagen_id_conservada: 1 }),
+  ];
+  const r2 = new R2Falso({ [A(1)]: 1, [A(2)]: 2 });
+  const deps = { repo, r2, origen: ORIGEN };
+  const chica = { ...real, maxFilasPlan: 3 };
+
+  const r1 = await ejecutar(deps, chica);
+  assert.equal(r1.archivadas, 0);
+  assert.equal(r1.plan.truncado, true);
+  assert.equal(r1.detenida, 'plan_truncado', 'dice que hay más, no que terminó');
+  assert.equal(r1.omitidas, 3);
+  const r2da = await ejecutar(deps, chica);
+  assert.equal(r2da.archivadas, 1, 'las tres semanas omitidas ya no ocupan la ventana');
+  assert.equal(r2da.detenida, null);
+  assert.equal(r2.objetos.has(A(2)), false);
+  assert.deepEqual(r2.violaciones, []);
 });

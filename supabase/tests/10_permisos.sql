@@ -425,6 +425,8 @@ INSERT INTO matriz_funcs VALUES
  ('pileteria.firmas_solicitar(uuid,integer,integer,interval)', 'D', '001'),
  ('pileteria.fotos_confirmar(uuid,uuid)', 'D', '001'),
  ('pileteria.fotos_descartar(uuid,uuid)', 'D', '001'),
+ ('pileteria.historico_fotos_a_archivar(integer,timestamptz)', 'D', '001'),
+ ('pileteria.historico_filas_con_objeto(text)', 'D', '001'),
  ('pileteria.fotos_firmar(uuid,uuid,text,text,text,text,bigint,integer,interval)', 'D', '001'),
  ('pileteria.fotos_marcar_faltante(uuid,uuid)', 'D', '001'),
  ('pileteria.fotos_obtener(uuid,uuid)', 'D', '001'),

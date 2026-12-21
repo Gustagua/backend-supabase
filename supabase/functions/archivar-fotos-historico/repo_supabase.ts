@@ -3,7 +3,7 @@
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import type { EntradaRegistro, FilaPlan, FotoInfo, PendienteBorrado, RepoArchivo, SemanaCerrada } from './archivador.ts';
 
-const PAGINA = 1000; // max_rows de la API (supabase/config.toml)
+const MAX_FILAS_API = 1000; // max_rows de la API (supabase/config.toml)
 
 function falla(contexto: string, error: { code?: string; message: string }): Error {
   return new Error(`${contexto}: ${error.code ?? ''} ${error.message}`.trim());
@@ -15,27 +15,32 @@ export function crearRepoSupabase(admin: SupabaseClient): RepoArchivo {
   const pileteria = () => admin.schema('pileteria');
   return {
     async leerPlan(maxFilas) {
-      const filas: FilaPlan[] = [];
-      for (let desde = 0; desde < maxFilas; desde += PAGINA) {
-        const hasta = Math.min(desde + PAGINA, maxFilas) - 1;
-        const { data, error } = await pileteria().rpc('plan_historico_fotos').range(desde, hasta);
-        if (error) throw falla('plan_historico_fotos', error);
-        const pagina = (data ?? []) as Array<Record<string, unknown>>;
-        for (const r of pagina) {
-          filas.push({
-            imagen_id: Number(r.imagen_id),
-            reporte_id: Number(r.reporte_id),
-            piscina_id: Number(r.piscina_id),
-            semana: String(r.semana),
-            accion: r.accion === 'conservar' ? 'conservar' : 'archivar',
-            motivo: String(r.motivo),
-            imagen_id_conservada: numero(r.imagen_id_conservada),
-            criterio: r.criterio === 'hallazgo' || r.criterio === 'mas_reciente' ? r.criterio : null,
-          });
-        }
-        if (pagina.length < hasta - desde + 1) break;
-      }
-      return filas;
+      // Una sola llamada: la función ya filtra (solo `archivar`, sin lo omitido) y ordena; la API no devuelve más de 1000 filas.
+      const { data, error } = await pileteria().rpc('historico_fotos_a_archivar', { p_limite: Math.min(maxFilas, MAX_FILAS_API) });
+      if (error) throw falla('historico_fotos_a_archivar', error);
+      return ((data ?? []) as Array<Record<string, unknown>>).map((r): FilaPlan => ({
+        imagen_id: Number(r.imagen_id),
+        reporte_id: Number(r.reporte_id),
+        piscina_id: Number(r.piscina_id),
+        semana: String(r.semana),
+        accion: 'archivar',
+        motivo: String(r.motivo),
+        imagen_id_conservada: numero(r.imagen_id_conservada),
+        criterio: r.criterio === 'hallazgo' || r.criterio === 'mas_reciente' ? r.criterio : null,
+      }));
+    },
+
+    async filasConObjeto(clave) {
+      const { data, error } = await pileteria().rpc('historico_filas_con_objeto', { p_clave: clave });
+      if (error) throw falla('historico_filas_con_objeto', error);
+      return ((data ?? []) as Array<Record<string, unknown>>).map((r): FotoInfo => ({
+        id: Number(r.id),
+        url: (r.url as string | null) ?? null,
+        clave: (r.clave as string | null) ?? null,
+        estado_archivo: String(r.estado_archivo),
+        bytes_original: null,
+        bytes_actual: null,
+      }));
     },
 
     async leerFotos(ids) {

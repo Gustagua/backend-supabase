@@ -59,8 +59,13 @@ export interface PendienteBorrado {
 }
 
 export interface RepoArchivo {
-  /** Filas del plan (hasta `maxFilas`). */
+  /**
+   * Las filas `archivar` del plan que todavía se pueden hacer (hasta `maxFilas`, y nunca más de las 1000 de la API): sin las
+   * que una corrida anterior omitió. Las `conservar` no se leen: la conservada de cada semana viene en cada fila.
+   */
   leerPlan(maxFilas: number): Promise<FilaPlan[]>;
+  /** Filas de `reporte_imagenes` que parecen usar el objeto de esa clave (candidatas: quien llama confirma). */
+  filasConObjeto(clave: string): Promise<FotoInfo[]>;
   leerFotos(ids: readonly number[]): Promise<Map<number, FotoInfo>>;
   /** Cierra la semana de la piscina (no hace nada si ya estaba cerrada). */
   cerrarSemana(semana: SemanaCerrada): Promise<void>;
@@ -90,7 +95,7 @@ export interface Opciones {
   readonly presupuestoMs: number;
   /** Errores de R2 seguidos que cortan la corrida (R2 caído o token sin permiso). */
   readonly maxErroresSeguidos: number;
-  /** Filas del plan que se leen como máximo. */
+  /** Filas `archivar` que se leen como máximo por corrida (tope de la API: 1000). */
   readonly maxFilasPlan: number;
   /** Borrados pendientes de corridas anteriores que se retoman antes del plan. */
   readonly maxReanudar: number;
@@ -100,7 +105,7 @@ export const OPCIONES_POR_DEFECTO: Omit<Opciones, 'dryRun'> = {
   tope: 100,
   presupuestoMs: 90_000,
   maxErroresSeguidos: 3,
-  maxFilasPlan: 5000,
+  maxFilasPlan: 1000,
   maxReanudar: 50,
 };
 
@@ -115,16 +120,16 @@ export interface Dependencias {
   readonly avisarSemanaOmitida?: (semana: SemanaOmitida) => Promise<unknown>;
 }
 
-export type Detenida = 'tope' | 'presupuesto' | 'errores_seguidos' | null;
+/** `plan_truncado`: se hizo todo lo que traía la lectura, pero el plan tiene más filas: hay que volver a llamar. */
+export type Detenida = 'tope' | 'presupuesto' | 'errores_seguidos' | 'plan_truncado' | null;
 
 export interface Resumen {
   readonly modo: 'dry_run' | 'ejecucion';
   readonly plan: {
     readonly filas: number;
-    /** El plan trajo `maxFilasPlan` filas: puede haber más; se ven en la corrida siguiente. */
+    /** La lectura trajo `maxFilasPlan` filas: puede haber más; se ven en la corrida siguiente. */
     readonly truncado: boolean;
     readonly semanas: number;
-    readonly a_conservar: number;
     readonly a_archivar: number;
   };
   /** dry_run: lo que se liberaría según la base (`bytes_actual` o `bytes_original`). Ejecución: lo archivado (tamaño en R2). */
@@ -135,7 +140,7 @@ export interface Resumen {
   readonly omitidas: number;
   readonly errores: number;
   readonly reanudadas: number;
-  /** Fotos del plan que esta corrida no llegó a intentar. */
+  /** Fotos de la lectura que esta corrida no resolvió (si `plan.truncado`, hay más todavía: ver `detenida`). */
   readonly quedan: number;
   readonly detenida: Detenida;
   /** Solo en dry_run: las primeras fotos que se archivarían. */
@@ -249,7 +254,6 @@ export async function ejecutar(deps: Dependencias, opciones: Opciones): Promise<
     filas: filas.length,
     truncado: filas.length >= opciones.maxFilasPlan,
     semanas: grupos.length,
-    a_conservar: filas.filter((f) => f.accion === 'conservar').length,
     a_archivar: archivar.length,
   };
 
@@ -426,6 +430,7 @@ export async function ejecutar(deps: Dependencias, opciones: Opciones): Promise<
       });
     }
 
+    const mismaSemana = new Set(g.fotos.map((x) => x.imagen_id));
     for (const f of g.fotos) {
       if (sinTiempo()) {
         detenida = 'presupuesto';
@@ -449,6 +454,22 @@ export async function ejecutar(deps: Dependencias, opciones: Opciones): Promise<
           accion: 'archivar',
           resultado: 'omitida',
           detalle: { motivo: 'origen_no_archivable', piscina_id: f.piscina_id, semana: f.semana },
+        });
+        continue;
+      }
+      // Nunca se borra un objeto que otra fila vigente todavía usa (reporte duplicado, fila v1 repetida: reporte_imagenes no
+      // tiene unicidad sobre url ni clave). Las filas de esta misma semana que también se archivan no cuentan: son la misma foto.
+      const usan = (await repo.filasConObjeto(clave)).filter((o) =>
+        o.id !== f.imagen_id && o.estado_archivo !== 'archivada' && !mismaSemana.has(o.id) && claveR2(o, deps.origen) === clave
+      );
+      if (usan.length > 0) {
+        omitidas++;
+        tratadas++;
+        await repo.registrar({
+          imagen_id: f.imagen_id,
+          accion: 'archivar',
+          resultado: 'omitida',
+          detalle: { motivo: 'objeto_compartido', clave, otras_filas: usan.map((o) => o.id), piscina_id: f.piscina_id, semana: f.semana },
         });
         continue;
       }
@@ -515,6 +536,6 @@ export async function ejecutar(deps: Dependencias, opciones: Opciones): Promise<
     errores,
     reanudadas,
     quedan: archivar.length - tratadas,
-    detenida,
+    detenida: detenida ?? (infoPlan.truncado ? 'plan_truncado' : null),
   };
 }
