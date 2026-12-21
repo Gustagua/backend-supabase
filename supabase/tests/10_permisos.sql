@@ -41,7 +41,7 @@
 --       (GRANT UPDATE por columna; activo, email y metadata solo el admin, con update_worker_profile).
 --   H4  audit.reporte_log: cerrado a propósito (sin GRANT SELECT) hasta que una pantalla lo necesite.
 BEGIN;
-SELECT plan(101);
+SELECT plan(103);
 
 -- ───────────────────────────── Fixtures (como postgres) ─────────────────────────────
 INSERT INTO auth.users (id) VALUES
@@ -125,6 +125,8 @@ INSERT INTO pileteria.firmas_solicitadas (piletero_id, cantidad) VALUES
 INSERT INTO pileteria.fotos_subidas (piletero_id, foto_id, reporte_local_id, clave, url, tipo, bytes_declarados) VALUES
   ('00000000-0000-0000-0000-0000000000b2', '00000000-0000-4000-8000-0000000000a1', 'fx-rep-a', 'reportes/fx/a.jpg', 'http://sb.test/a.jpg', 'image/jpeg', 10),
   ('00000000-0000-0000-0000-0000000000c3', '00000000-0000-4000-8000-0000000000b1', 'fx-rep-b', 'reportes/fx/b.jpg', 'http://sb.test/b.jpg', 'image/jpeg', 10);
+INSERT INTO pileteria.foto_historico_semana (piscina_id, semana, criterio) VALUES (9001, '2027-03-22', 'mas_reciente');
+INSERT INTO pileteria.foto_historico_log (imagen_id, accion, resultado) VALUES (1, 'verificar', 'ok');
 INSERT INTO pileteria.ingresos (visita_id, piletero_id, cuenta_id, tipo) VALUES
   ('20000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000b2', '10000000-0000-0000-0000-00000000000a', 'entrada'),
   ('20000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0000-0000000000c3', '10000000-0000-0000-0000-00000000000b', 'entrada');
@@ -208,6 +210,10 @@ INSERT INTO matriz (tabla, fx, sel, ins, upd, del, ins_sql) VALUES
   $q$INSERT INTO pileteria.piscinas (cuenta_id, nombre) VALUES ('10000000-0000-0000-0000-00000000000a', 'Fx piscina nueva')$q$),
  ('pileteria.propiedad_mediciones', 'propiedad_id >= 99000', 'NTTTTT', 'NNNNNS', 'NNNNNT', 'NNNNNT',
   $q$INSERT INTO pileteria.propiedad_mediciones (propiedad_id, medicion_tipo_id) VALUES (99002, 99001)$q$),
+ ('pileteria.foto_historico_log', 'true', 'NNNNNT', 'NNNNNN', 'NNNNNN', 'NNNNNN',   -- solo el servidor escribe; un admin lee
+  $q$INSERT INTO pileteria.foto_historico_log (imagen_id, accion, resultado) VALUES (1, 'verificar', 'ok')$q$),
+ ('pileteria.foto_historico_semana', 'true', 'NNNNNT', 'NNNNNN', 'NNNNNN', 'NNNNNN',
+  $q$INSERT INTO pileteria.foto_historico_semana (piscina_id, semana, criterio) VALUES (9001, '2027-03-29', 'mas_reciente')$q$),
  ('pileteria.firmas_solicitadas', 'true', 'NPPNNN', 'NNNNNN', 'NNNNNN', 'NNNNNN',
   $q$INSERT INTO pileteria.firmas_solicitadas (piletero_id, cantidad) VALUES (public.current_uid(), 1)$q$),
  ('pileteria.fotos_subidas', 'true', 'NPPNNN', 'NNNNNN', 'NNNNNN', 'NNNNNN',
@@ -436,6 +442,7 @@ INSERT INTO matriz_funcs VALUES
  ('pileteria.imagen_url_permitida(text)', 'D', '001'),
  ('pileteria.imagen_url_valida(text)', 'D', '011'),
  ('pileteria.log_reporte_change()', 'D', '001'),
+ ('pileteria.plan_historico_fotos(timestamptz)', 'D', '001'),
  ('pileteria.proteger_ciclo_archivo_imagen()', 'I', '001'),
  ('pileteria.purgar_sync_changes(interval)', 'I', '001'),
  ('pileteria.registrar_ingreso(uuid,text,uuid,timestamptz,numeric,numeric,boolean)', 'D', '011'),
