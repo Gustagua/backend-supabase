@@ -17,6 +17,8 @@
 -- No toca datos de reportes, fotos, catálogos ni perfiles.
 -- =============================================================================
 
+-- migracion-destructiva: baja public.worker_tokens (tokens de 90 días de un mecanismo que se elimina: credenciales, no datos de negocio) y pileteria.firmas_solicitadas (contador de la última hora de sign-upload v1/v2); decisiones de Cristian del 18/12/2026 «Vers. mínima» y «Usuarios hoy» (nadie usa la app hoy). No toca reportes, fotos, catálogos ni perfiles.
+
 -- 1. Worker tokens ---------------------------------------------------------------
 DROP TRIGGER IF EXISTS trg_revocar_worker_tokens_al_desactivar ON worker.profiles;
 DROP FUNCTION IF EXISTS worker.revocar_worker_tokens_al_desactivar();
