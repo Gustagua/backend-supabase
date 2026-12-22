@@ -296,6 +296,12 @@ vence hoy y todavía no se avisa).
 | `mensual` | última ejecución + 1 mes | hecha el 1° del mes pasado → días del mes en curso − 1 |
 | `cada_x_meses` | última ejecución + `intervalo` meses | cada 2 meses, hecha hace 2 meses y 3 días → 3 |
 
+Esta regla vive en **un solo lugar**: `pileteria.tarea_vencida(tipo_frecuencia, intervalo, ultima_ejecucion, hoy)`
+(días de atraso ≥ 1, `999` si nunca se hizo, `NULL` si no está atrasada o no tiene frecuencia) con su ayudante
+`pileteria.tarea_vence_el(...)`. `get_tareas_atrasadas()` solo la llama. Es el par de `TaskSchedule` de `lib-core`
+y el test pgTAP `9l_tarea_vencida.sql` usa los mismos casos que `task_schedule_test.dart`: si cambia la regla, se
+cambia en las dos capas y en las dos tablas de casos.
+
 Los días se cuentan por fecha (sin la hora de la ejecución). Con meses, la suma sigue la de Postgres: si el mes
 siguiente no tiene ese día, vence el último (hecha el 31 de enero, mensual → vence el 28 o 29 de febrero).
 

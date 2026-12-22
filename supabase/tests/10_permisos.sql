@@ -441,6 +441,8 @@ INSERT INTO matriz_funcs VALUES
  ('pileteria.registrar_ingreso(uuid,text,uuid,timestamptz,numeric,numeric,boolean)', 'D', '011'),
  ('pileteria.stats_autorizar(uuid)', 'D', '001'),
  ('pileteria.submit_reporte_v2(bigint,text,text,text,timestamptz,jsonb,jsonb,jsonb,jsonb)', 'D', '011'),
+ ('pileteria.tarea_vence_el(text,integer,timestamptz)', 'I', '001'),
+ ('pileteria.tarea_vencida(text,integer,timestamptz,date)', 'I', '001'),
  ('pileteria.track_catalog_change()', 'D', '001'),
  ('pileteria.track_cuenta_change()', 'D', '001'),
  ('pileteria.track_user_cuenta_change()', 'D', '001'),
