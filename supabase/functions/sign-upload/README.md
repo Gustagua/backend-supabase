@@ -1,33 +1,15 @@
 # sign-upload
 
-Edge Function provider-agnostica para firmar uploads de imagenes.
+Edge Function para firmar la subida de fotos a Cloudflare R2. Tiene **una sola versión, la 3** (sincronización del mobile): acciones `subir`, `confirmar` y `descartar`, clave determinística armada por el servidor, registro de subidas y errores con código estable. Documentación completa: [`docs/sign-upload-v3.md`](../../../docs/sign-upload-v3.md).
 
-## Contrato
+Las versiones 1 y 2 (firmar varios archivos con `files`/`filename`, con respaldo en Supabase Storage) **se retiraron** (backend-supabase#43, decisiones de Cristian del 18/12/2026 «Vers. mínima» y «Usuarios hoy»). Un pedido sin `accion` responde `422 valor_fuera_de_rango` con `detalle: accion`; la app con versión mínima obligatoria muestra «Actualizá la app».
 
-- `v1` (legacy): `{ uploads: [{ fileName, uploadUrl, publicUrl, headers }] }`
-- `v2` (nuevo): `{ uploads: [{ fileName, provider, upload, publicUrl, attempts[] }], providerSelected, fallbackUsed, fallbackAvailable }`
+## Defensas
 
-- `v3` (sincronización del mobile): acciones `subir`, `confirmar` y `descartar`, clave determinística armada por el servidor, registro de subidas y errores con código estable, sin respaldo en Supabase Storage. Se elige con `accion` en el cuerpo, `?v=3` o `x-sign-upload-version: 3`. Documentación completa: [`docs/sign-upload-v3.md`](../../../docs/sign-upload-v3.md).
-
-Seleccion de version (v1 y v2):
-
-- Header: `x-sign-upload-version: 2`
-- Query string: `?v=2`
-- Body: `response_version: 2`
-
-## Defensas de v1 y v2 (R2-03 / #21)
-
-- **Tipo de archivo**: `content_type` solo puede ser `image/jpeg`, `image/png`, `image/webp`, `image/heic` o `image/heif` (sin distinguir mayusculas; si falta, `image/jpeg`). Cualquier otro responde `400` con `code: CONTENT_TYPE_NOT_ALLOWED` y no firma nada.
-- **Limite por usuario y hora**: cuenta los **archivos de cada pedido de firma aceptado** (tabla `pileteria.firmas_solicitadas`, funcion `pileteria.firmas_solicitar`), no las filas de `reporte_imagenes`: se aplica aunque el reporte nunca se envie. Al pasarlo responde `429` con `code: UPLOAD_RATE_LIMIT`, encabezado `Retry-After` y `retry_after` en el cuerpo. Un pedido con mas archivos que el limite por si solo es `400 TOO_MANY_FILES`.
-- **Falla cerrado**: si el registro del limite no responde o falta la configuracion de Supabase, el pedido se rechaza con `503 UPLOAD_RATE_LIMIT_UNAVAILABLE` (y se reporta a Sentry); antes, un error en la consulta dejaba pasar todo.
-- `report_id` solo conserva letras, numeros, `-` y `_` (lo demas pasa a `_`): entra en la clave del objeto y no puede armar una ruta ajena.
-- **Sin tope de tamano por foto** (decision de Cristian, 18/12/2026, «Tope foto»).
-
-## Politica de providers
-
-1. Primario: R2
-2. Fallback de firma: Supabase Storage
-3. Si ambos fallan: error `UPLOAD_SIGNING_UNAVAILABLE`
+- **Tipo de archivo**: solo `image/jpeg`, `image/png`, `image/webp`, `image/heic` o `image/heif` (sin distinguir mayúsculas). Otro tipo responde `415 tipo_no_permitido`.
+- **Límite por usuario y hora**: 100 firmas nuevas por hora (`SIGN_UPLOAD_V3_MAX_FIRMAS_POR_HORA`), contadas en `pileteria.fotos_subidas`. Al pasarlo responde `429 limite` con `Retry-After`.
+- `reporte_local_id` solo admite letras, números, `-` y `_`: entra en la clave del objeto y no puede armar una ruta ajena.
+- **Sin tope de tamaño por foto** (decisión de Cristian, 18/12/2026, «Tope foto»).
 
 ## Variables de entorno
 
@@ -41,20 +23,14 @@ Seleccion de version (v1 y v2):
 - `R2_REGION` (opcional, default `auto`)
 - `R2_S3_HOST` (opcional)
 
-### Supabase fallback
+### Supabase
 
-- `SUPABASE_URL`
-- `SUPABASE_SERVICE_ROLE_KEY`
-- `SUPABASE_STORAGE_BUCKET` (opcional, default `reportes`)
-- `SUPABASE_PUBLIC_BASE` (opcional)
+- `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` (validar la sesión del que llama y usar el registro de subidas)
 
-### Runtime (v1 y v2)
-
-- `SIGN_UPLOAD_MAX_FILES_PER_HOUR` (opcional, default `50`)
-- `SIGN_UPLOAD_MULTI_ATTEMPT` (opcional, default `true`)
-
-### Runtime (v3)
+### Runtime
 
 - `SIGN_UPLOAD_V3_MAX_FIRMAS_POR_HORA` (opcional, default `100`)
 - `SIGN_UPLOAD_V3_URL_TTL_SECONDS` (opcional, default `900`)
 - `SIGN_UPLOAD_V3_FIRMAR_TAMANO` y `SIGN_UPLOAD_V3_SOLO_SI_NO_EXISTE` (opcionales, default `true`; ver `docs/sign-upload-v3.md`)
+
+Ya no se leen `SIGN_UPLOAD_MAX_FILES_PER_HOUR`, `SIGN_UPLOAD_MULTI_ATTEMPT`, `SUPABASE_STORAGE_BUCKET` ni `SUPABASE_PUBLIC_BASE` en esta función (se pueden borrar de los secrets de cada entorno; `SUPABASE_STORAGE_BUCKET` lo sigue usando `sign-read`).

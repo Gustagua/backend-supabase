@@ -4,7 +4,7 @@
 --   «Reportar»: piletero o supervisor de la cuenta de la piscina (y el admin) envían reportes.
 --   «Huérfanas»: el plazo por defecto de fotos_subidas_huerfanas es de 3 días.
 BEGIN;
-SELECT plan(50);
+SELECT plan(45);
 
 -- ---- Fixtures (como postgres; la transacción se revierte al final)
 -- a1 admin · s1 supervisor de C1 · s2 supervisor de C2 · s3 supervisor de C1 (otro) · p1 piletero de C1 · p2 piletero de C2
@@ -190,14 +190,6 @@ SELECT lives_ok(
   $$INSERT INTO pileteria.reportes (piscina_id, piletero_id) VALUES (7401, '00000000-0000-0000-0000-0000000074c1')$$,
   'reportes: el piletero sigue reportando en su cuenta');
 
--- submit_reporte (vía vieja): devuelve JSON con success.
-SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000074b1', true);
-INSERT INTO res SELECT 11, pileteria.submit_reporte(7401, 'sup-v1-a', 'bueno')::jsonb;
-INSERT INTO res SELECT 12, pileteria.submit_reporte(7402, 'sup-v1-b', 'bueno')::jsonb;
-SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000074e1', true);
-INSERT INTO res SELECT 13, pileteria.submit_reporte(7401, 'ges-v1-a', 'bueno')::jsonb;
-SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000074a1', true);
-INSERT INTO res SELECT 14, pileteria.submit_reporte(7402, 'adm-v1-a', 'bueno')::jsonb;
 -- submit_reporte_v2.
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000074b1', true);
 INSERT INTO res SELECT 21, pileteria.submit_reporte_v2(7401, 'sup-v2-a', 'bueno');
@@ -213,12 +205,6 @@ SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000074a1
 INSERT INTO res SELECT 24, pileteria.submit_reporte_v2(7402, 'adm-v2-a', 'bueno');
 RESET ROLE;
 
-SELECT is((SELECT r->>'success' FROM res WHERE n = 11), 'true', 'v1: el supervisor reporta en la piscina de su cuenta');
-SELECT is((SELECT piletero_id FROM pileteria.reportes WHERE client_local_id = 'sup-v1-a'),
-  '00000000-0000-0000-0000-0000000074b1'::uuid, 'v1: el reporte queda a nombre del supervisor que lo envía');
-SELECT is((SELECT r->>'detail' FROM res WHERE n = 12), '42501', 'v1: no en una piscina de otra cuenta');
-SELECT is((SELECT r->>'detail' FROM res WHERE n = 13), '42501', 'v1: un gestor de stock con la cuenta no reporta');
-SELECT is((SELECT r->>'success' FROM res WHERE n = 14), 'true', 'v1: el admin reporta en cualquier piscina');
 SELECT is((SELECT r->>'estado' FROM res WHERE n = 21), 'registrado', 'v2: el supervisor reporta en la piscina de su cuenta');
 SELECT is((SELECT piletero_id FROM pileteria.reportes WHERE client_local_id = 'sup-v2-a'),
   '00000000-0000-0000-0000-0000000074b1'::uuid, 'v2: el reporte queda a nombre del supervisor que lo envía');

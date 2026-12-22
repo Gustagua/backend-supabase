@@ -34,7 +34,7 @@ docker compose -p mi-agente -f compose.dev.yml down -v     # tirar la base
 - Tests pgTAP en `supabase/tests/`.. `supabase/tests/10_permisos.sql` es la **matriz de permisos por rol** (anon, piletero A y B, supervisor, gestor de stock y admin): cada tabla de negocio con SELECT, INSERT, UPDATE y DELETE, y cada función con su EXECUTE y sus llamadas. Una tabla o función nueva sin fila en la matriz rompe el check: agregala con su letra por rol (la leyenda está en el encabezado del archivo).
 - Las copias de seguridad usan su propia imagen (`dockerfile.backup`, cliente Postgres 17): `docker compose -f compose.dev.yml build backup` una vez, y `… run --rm backup bash scripts/backup-prueba.sh`.
 - CI de PR: `.forgejo/workflows/ci.yml` corre `bin/check.sh` (en modo `CI_SIN_COMPOSE=1`, con la base como servicio del job) en cada PR a `develop`, `staging` y `production`; el status es `ci / check (pull_request)`.
-- Tests de servidor de la sincronización (qué cubre cada uno, cómo el CI falla si uno falla) y cómo se corre en local el carril de contrato del mobile antes de mergear un cambio a `submit_reporte` (ya no está en el CI): [`docs/tests-servidor.md`](./docs/tests-servidor.md).
+- Tests de servidor de la sincronización (qué cubre cada uno, cómo el CI falla si uno falla) y cómo se corre en local el carril de contrato del mobile antes de mergear un cambio a `submit_reporte_v2` (ya no está en el CI): [`docs/tests-servidor.md`](./docs/tests-servidor.md).
 
 ## Scripts de entorno local
 
@@ -65,7 +65,7 @@ La entrada y la salida de un hotel se registran con la RPC `pileteria.registrar_
 
 ## Reportes: `submit_reporte_v2`
 
-Los reportes del motor de sincronización nuevo se envían con la RPC `pileteria.submit_reporte_v2`: errores con código del contrato (nunca `success:false` con HTTP 200), idempotencia por `(piletero, client_local_id)` y los ids de las fotos declarados en el reporte (primero el reporte, después las fotos; la respuesta trae el estado de cada foto). `pileteria.submit_reporte` sigue igual para las apps viejas. Contrato y códigos: [`docs/submit-reporte-v2.md`](./docs/submit-reporte-v2.md).
+Los reportes del motor de sincronización nuevo se envían con la RPC `pileteria.submit_reporte_v2`: errores con código del contrato (nunca `success:false` con HTTP 200), idempotencia por `(piletero, client_local_id)` y los ids de las fotos declarados en el reporte (primero el reporte, después las fotos; la respuesta trae el estado de cada foto). La RPC anterior `pileteria.submit_reporte` (formato `success:false`) se retiró en #43 (decisiones de Cristian del 18/12/2026: versión mínima obligatoria y sin usuarios hoy). Contrato y códigos: [`docs/submit-reporte-v2.md`](./docs/submit-reporte-v2.md).
 
 ## Medición de R2 (solo lectura)
 
@@ -75,9 +75,9 @@ Scripts para medir el tamaño de las fotos en R2, su crecimiento y los huérfano
 
 El backend se despliega con la **integración Git de Supabase** desde las ramas `staging` y `production` (cada una a su proyecto); `develop` solo se revisa. Un commit se promueve con `scripts/promover.sh` (deja el tag `promover/<ambiente>@<fecha>`), el historial remoto se compara con el del repo con `scripts/verificar-migraciones-remotas.sh`, y el CI frena las migraciones nuevas que borran datos sin marca (`scripts/migraciones-destructivas.sh`). Runbook, pasos de Cristian y convención de migraciones destructivas: [`docs/deploy.md`](./docs/deploy.md).
 
-## Imágenes de reportes (`submit_reporte`)
+## Imágenes de reportes (insert directo)
 
-`pileteria.submit_reporte` solo acepta URLs de imágenes del Storage propio (`<supabase_url>/storage/v1/object/...`) o de los hosts de R2/CDN que el servidor tenga configurados. **Antes de aplicar la migración `20261218160000` en un proyecto**, cargá los hosts de `R2_PUBLIC_BASE` (lista separada por comas, sin esquema = `https://`); sin esto, los reportes con fotos de R2 se rechazan (`success=false`):
+La política INSERT de `pileteria.reporte_imagenes` solo acepta URLs de imágenes del Storage propio (`<supabase_url>/storage/v1/object/...`) o de los hosts de R2/CDN que el servidor tenga configurados. **Antes de aplicar la migración `20261218160000` en un proyecto**, cargá los hosts de `R2_PUBLIC_BASE` (lista separada por comas, sin esquema = `https://`); sin esto, los reportes con fotos de R2 se rechazan (`42501`):
 
 ```sql
 select vault.create_secret('cdn.gustagua.com,media.gustagua.com', 'imagenes_hosts_permitidos');
