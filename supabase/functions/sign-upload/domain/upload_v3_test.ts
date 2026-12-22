@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { construirClave, ErrorV3, esPedidoV3, parsearPedidoV3 } from './upload_v3.ts';
+import { construirClave, ErrorV3, parsearPedidoV3 } from './upload_v3.ts';
 
 const FOTO = '3f2b8c1e-9d4a-4e6f-8a1b-0c5d7e9f1a2b';
 
@@ -71,17 +71,18 @@ Deno.test('la clave la arma el servidor: usuario del token, reporte, foto y exte
   assert.equal(codigo(() => construirClave('u', 'r', FOTO, 'image/gif')), 'tipo_no_permitido');
 });
 
-Deno.test('esPedidoV3: las versiones 1 y 2 no se confunden con la 3', () => {
-  const req = (url = 'http://x/sign-upload', headers: Record<string, string> = {}) =>
-    new Request(url, { method: 'POST', headers });
-  assert.equal(esPedidoV3(req(), { filename: 'a.jpg', report_id: 'r' }), false);
-  assert.equal(esPedidoV3(req(), { files: ['a.jpg'], response_version: 2 }), false);
-  assert.equal(esPedidoV3(req('http://x/sign-upload?v=2'), { files: ['a.jpg'] }), false);
-  assert.equal(esPedidoV3(req('http://x/sign-upload', { 'x-sign-upload-version': '2' }), { files: ['a.jpg'] }), false);
-  assert.equal(esPedidoV3(req(), { accion: 'subir' }), true);
-  assert.equal(esPedidoV3(req('http://x/sign-upload?v=3'), {}), true);
-  assert.equal(esPedidoV3(req('http://x/sign-upload', { 'x-sign-upload-version': '3' }), {}), true);
-  assert.equal(esPedidoV3(req(), { response_version: 3 }), true);
+Deno.test('un pedido de las versiones 1 y 2 (retiradas) se rechaza con el contrato: valor_fuera_de_rango en `accion`', () => {
+  for (const cuerpo of [{ filename: 'a.jpg', report_id: 'r' }, { files: ['a.jpg'], response_version: 2 }, {}]) {
+    try {
+      parsearPedidoV3(cuerpo);
+      assert.fail('no tendría que aceptarlo');
+    } catch (e) {
+      assert.ok(e instanceof ErrorV3);
+      assert.equal(e.codigo, 'valor_fuera_de_rango');
+      assert.equal(e.status, 422);
+      assert.equal(e.options.detalle, 'accion');
+    }
+  }
 });
 
 Deno.test('tipo: los nombres del prototipo de Object no cuentan como tipos permitidos', () => {

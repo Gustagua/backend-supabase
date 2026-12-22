@@ -328,19 +328,6 @@ verify_jwt = false
 [functions.sign-read]
 verify_jwt = false
 
-# issue-worker-token: el cliente envía Authorization: Bearer <user-jwt>,
-# pero la validación se hace manualmente vía service role + getUser() (mismo
-# patrón que sign-upload). Por eso verify_jwt = false: dejamos que la
-# función gestione la auth.
-[functions.issue-worker-token]
-verify_jwt = false
-
-# exchange-worker-token: el cliente NO envía user JWT (está intentando
-# obtener uno). Solo envía el `apikey` header. La validación se hace contra
-# public.worker_tokens vía service role.
-[functions.exchange-worker-token]
-verify_jwt = false
-
 # Las demás funciones se declaran con verify_jwt = true, que es lo que ya tenían (es el valor por
 # defecto de la CLI): la integración Git de Supabase despliega SOLO las funciones declaradas acá
 # (docs/deploy.md). Una función nueva en supabase/functions/ se declara en este archivo en el mismo PR;

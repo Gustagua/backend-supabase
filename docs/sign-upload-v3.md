@@ -2,11 +2,11 @@
 
 Edge Function `sign-upload`, versión 3: la vía del motor de sincronización del mobile para subir fotos. Cubre los defectos D-06 (la reanudación por foto no funciona: cada reintento firmaba una clave nueva y dejaba objetos huérfanos) y D-22 (`sign-upload` no limitaba nada y su respaldo cortaba en 10 MB). Contrato transversal: `docs/contrato-sync.md` §4 de `docs-organizacion`. Decisiones: ADR-006 (fotos originales, subida idempotente, primero el reporte), ADR-009 (R2 detrás de Supabase) y las decisiones de Cristian del 18/12/2026 «Tope foto» (sin tope de tamaño) y «Foto dañada» (se puede descartar con constancia).
 
-Las versiones 1 y 2 **no cambian**: un pedido sin `accion` (y sin `?v=3`, `x-sign-upload-version: 3` ni `response_version: 3`) sigue por el camino de siempre, con su respaldo en Supabase Storage y su límite por hora.
+Es la **única** versión de `sign-upload`: las versiones 1 y 2 (firma de varios archivos, con respaldo en Supabase Storage y su límite por hora en `pileteria.firmas_solicitadas`) se retiraron en backend-supabase#43, por las decisiones de Cristian del 18/12/2026 «Vers. mínima» (la app obliga a actualizar) y «Usuarios hoy» (no hay nadie usando la app, no hace falta compatibilidad). Un pedido sin `accion` responde `422 valor_fuera_de_rango` (`detalle: accion`).
 
-## Cómo elige la versión
+## Cómo se pide
 
-`accion` en el cuerpo, `?v=3`, el encabezado `x-sign-upload-version: 3` o `response_version: 3`. Todo pedido v3 exige `Authorization: Bearer <JWT del usuario>`.
+`accion` en el cuerpo (`subir`, `confirmar` o `descartar`). Todo pedido exige `Authorization: Bearer <JWT del usuario>`. Un cuerpo vacío o que no es un objeto JSON se trata como `{}` y responde el mismo `422 valor_fuera_de_rango` sobre `accion`.
 
 ## Pedidos y respuestas
 
@@ -75,7 +75,7 @@ Una fila por `(piletero_id, foto_id)`: `reporte_local_id`, `clave`, `url`, `tipo
 
 | Variable | Default | Para qué |
 |---|---|---|
-| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_BASE`, `R2_REGION`, `R2_S3_HOST` | — | Las mismas de v1/v2. `R2_PUBLIC_BASE` arma la `url` que queda en `reporte_imagenes` al vincular. Sin ellas: `almacenamiento_no_disponible` |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_BASE`, `R2_REGION`, `R2_S3_HOST` | — | `R2_PUBLIC_BASE` arma la `url` que queda en `reporte_imagenes` al vincular. Sin ellas: `almacenamiento_no_disponible` |
 | `SIGN_UPLOAD_V3_MAX_FIRMAS_POR_HORA` | `100` | Límite de fotos nuevas firmadas por usuario por hora |
 | `SIGN_UPLOAD_V3_URL_TTL_SECONDS` | `900` | Vida de la dirección prefirmada (máximo 3600) |
 | `SIGN_UPLOAD_V3_FIRMAR_TAMANO` | `true` | Firma el `Content-Length`. Apagar solo si la prueba manual dice que R2 no lo acepta |

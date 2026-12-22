@@ -1,7 +1,11 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
-import type { AuthenticatedUser } from '../domain/upload_types.ts';
 import { logWarn } from './logger.ts';
+
+export interface AuthenticatedUser {
+  readonly id: string;
+  readonly jwt: string;
+}
 
 export async function authenticateRequest(req: Request): Promise<AuthenticatedUser> {
   const authHeader = req.headers.get('Authorization');

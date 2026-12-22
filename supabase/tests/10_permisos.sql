@@ -34,13 +34,13 @@
 -- HALLAZGOS: ninguno abierto. Todos resueltos por decisión de Cristian:
 --   H1  (21/12/2026, «Ingresos») pileteria.ingresos: solo un piletero registra entradas y salidas, y solo en hoteles de sus
 --       cuentas (política INSERT: is_piletero() y cuenta_id en my_cuenta_ids()); el admin, en cualquiera.
---   H2  (21/12/2026, «Reportar») también el supervisor de la cuenta envía reportes: submit_reporte, submit_reporte_v2 y el
+--   H2  (21/12/2026, «Reportar») también el supervisor de la cuenta envía reportes: submit_reporte_v2 y el
 --       INSERT directo en reportes aceptan piletero o supervisor con la piscina en sus cuentas, más el admin.
 --   H3  worker.profiles: cada usuario actualiza su propia fila, pero solo nombre, apellido, telefono y avatar_url
 --       (GRANT UPDATE por columna; activo, email y metadata solo el admin, con update_worker_profile).
 --   H4  audit.reporte_log: cerrado a propósito (sin GRANT SELECT) hasta que una pantalla lo necesite.
 BEGIN;
-SELECT plan(106);
+SELECT plan(102);
 
 -- ───────────────────────────── Fixtures (como postgres) ─────────────────────────────
 INSERT INTO auth.users (id) VALUES
@@ -119,8 +119,6 @@ INSERT INTO pileteria.reporte_tareas (reporte_id, tarea_id) VALUES (9101, 99001)
 INSERT INTO pileteria.reporte_item_ops (piletero_id, client_local_id, reporte_id, item_id, resultado) VALUES
   ('00000000-0000-0000-0000-0000000000b2', 'fx-op-a', 9101, 99001, '{}'),
   ('00000000-0000-0000-0000-0000000000c3', 'fx-op-b', 9102, 99001, '{}');
-INSERT INTO pileteria.firmas_solicitadas (piletero_id, cantidad) VALUES
-  ('00000000-0000-0000-0000-0000000000b2', 1), ('00000000-0000-0000-0000-0000000000c3', 1);
 INSERT INTO pileteria.fotos_subidas (piletero_id, foto_id, reporte_local_id, clave, url, tipo, bytes_declarados) VALUES
   ('00000000-0000-0000-0000-0000000000b2', '00000000-0000-4000-8000-0000000000a1', 'fx-rep-a', 'reportes/fx/a.jpg', 'http://sb.test/a.jpg', 'image/jpeg', 10),
   ('00000000-0000-0000-0000-0000000000c3', '00000000-0000-4000-8000-0000000000b1', 'fx-rep-b', 'reportes/fx/b.jpg', 'http://sb.test/b.jpg', 'image/jpeg', 10);
@@ -142,8 +140,6 @@ INSERT INTO notifications.user_preferences (user_id) VALUES
   ('00000000-0000-0000-0000-0000000000a1'), ('00000000-0000-0000-0000-0000000000b2'),
   ('00000000-0000-0000-0000-0000000000c3'), ('00000000-0000-0000-0000-0000000000d4'),
   ('00000000-0000-0000-0000-0000000000e5');
-INSERT INTO public.worker_tokens (user_id, token_hash, expires_at) VALUES
-  ('00000000-0000-0000-0000-0000000000b2', 'fx-hash', now() + interval '1 day');
 
 -- Config de servidor (no secretos) para la política INSERT de reporte_imagenes.
 SELECT set_config('app.settings.supabase_url', 'http://sb.test', true);
@@ -213,8 +209,6 @@ INSERT INTO matriz (tabla, fx, sel, ins, upd, del, ins_sql) VALUES
   $q$INSERT INTO pileteria.foto_historico_log (imagen_id, accion, resultado) VALUES (1, 'verificar', 'ok')$q$),
  ('pileteria.foto_historico_semana', 'true', 'NNNNNT', 'NNNNNN', 'NNNNNN', 'NNNNNN',
   $q$INSERT INTO pileteria.foto_historico_semana (piscina_id, semana, criterio) VALUES (9001, '2027-03-29', 'mas_reciente')$q$),
- ('pileteria.firmas_solicitadas', 'true', 'NPPNNN', 'NNNNNN', 'NNNNNN', 'NNNNNN',
-  $q$INSERT INTO pileteria.firmas_solicitadas (piletero_id, cantidad) VALUES (public.current_uid(), 1)$q$),
  ('pileteria.fotos_subidas', 'true', 'NPPNNN', 'NNNNNN', 'NNNNNN', 'NNNNNN',
   $q$INSERT INTO pileteria.fotos_subidas (piletero_id, foto_id, estado) VALUES (public.current_uid(), gen_random_uuid(), 'descartada')$q$),
  ('pileteria.propiedades', 'id >= 99000', 'NPPPPT', 'NNNNNS', 'NNNNNT', 'NNNNNT',
@@ -247,8 +241,6 @@ INSERT INTO matriz (tabla, fx, sel, ins, upd, del, ins_sql) VALUES
   $q$INSERT INTO pileteria.task_presets (nombre) VALUES ('Fx preset nuevo')$q$),
  ('public.app_versions', 'true', 'NTTTTT', 'NNNNNS', 'NNNNNT', 'NNNNNT',
   $q$INSERT INTO public.app_versions (app_code, platform, min_version, latest_version) VALUES ('fx', 'web', '1.0.0', '1.0.0')$q$),
- ('public.worker_tokens', 'true', 'NNNNNN', 'NNNNNN', 'NNNNNN', 'NNNNNN',
-  $q$INSERT INTO public.worker_tokens (user_id, token_hash, expires_at) VALUES (public.current_uid(), 'fx-hash-2', now() + interval '1 day')$q$),
  ('stock.categorias', 'id IN (99003, 99004)', 'NPPPTT', 'NNNNSS', 'NNNNTT', 'NNNNTT',
   $q$INSERT INTO stock.categorias (nombre) VALUES ('Fx cat nueva')$q$),
  ('stock.items', 'id IN (99003, 99004)', 'NPPPTT', 'NNNNSS', 'NNNNTT', 'NNNNTT',
@@ -422,7 +414,6 @@ INSERT INTO matriz_funcs VALUES
  ('pileteria.add_product_to_report(bigint,bigint,numeric,text,text,timestamptz,text)', 'D', '011'),
  ('pileteria.calcular_estado_medicion(integer,numeric)', 'I', '111'),
  ('pileteria.can_add_product_to_report(bigint)', 'D', '011'),
- ('pileteria.firmas_solicitar(uuid,integer,integer,interval)', 'D', '001'),
  ('pileteria.fotos_confirmar(uuid,uuid)', 'D', '001'),
  ('pileteria.fotos_descartar(uuid,uuid)', 'D', '001'),
  ('pileteria.historico_fotos_a_archivar(integer,timestamptz)', 'D', '001'),
@@ -449,7 +440,6 @@ INSERT INTO matriz_funcs VALUES
  ('pileteria.purgar_sync_changes(interval)', 'I', '001'),
  ('pileteria.registrar_ingreso(uuid,text,uuid,timestamptz,numeric,numeric,boolean)', 'D', '011'),
  ('pileteria.stats_autorizar(uuid)', 'D', '001'),
- ('pileteria.submit_reporte(integer,text,text,text,timestamptz,json,json,json,json)', 'D', '011'),
  ('pileteria.submit_reporte_v2(bigint,text,text,text,timestamptz,jsonb,jsonb,jsonb,jsonb)', 'D', '011'),
  ('pileteria.track_catalog_change()', 'D', '001'),
  ('pileteria.track_cuenta_change()', 'D', '001'),
@@ -464,7 +454,6 @@ INSERT INTO matriz_funcs VALUES
  ('public.is_admin()', 'D', '011'),
  ('public.is_piletero()', 'D', '011'),
  ('public.is_supervisor_pileteria()', 'D', '011'),
- ('public.issue_worker_token(uuid,text,timestamptz,text,integer)', 'D', '001'),
  ('public.my_cuenta_ids()', 'D', '011'),
  ('public.register_push_token(text,jsonb)', 'D', '011'),
  ('public.unregister_push_token(text)', 'D', '011'),
@@ -472,8 +461,7 @@ INSERT INTO matriz_funcs VALUES
  ('public.update_worker_profile(uuid,jsonb)', 'D', '011'),
  ('worker.get_admins()', 'I', '111'),
  ('worker.validar_telefono_perfil()', 'I', '001'),
- ('worker.get_users_by_role_for_cuenta(uuid,text)', 'I', '111'),
- ('worker.revocar_worker_tokens_al_desactivar()', 'D', '001');
+ ('worker.get_users_by_role_for_cuenta(uuid,text)', 'I', '111');
 
 -- Cobertura: toda función de los schemas de negocio y de public tiene fila, y cada fila existe.
 SELECT is_empty(
@@ -566,10 +554,6 @@ INSERT INTO llamadas VALUES
  (17, 'can_add_product_to_report en el reporte 9101: solo su dueño',
   $q$SELECT coalesce((pileteria.can_add_product_to_report(9101))->>'reason', 'ok')$q$,
   'err:42501|ok|NOT_OWNER|NOT_OWNER|NOT_OWNER|NOT_OWNER'),
- (18, 'submit_reporte en la piscina 9001 (cuenta A): piletero o supervisor con la cuenta, o admin',   -- H2 (decidido)
-  $q$SELECT CASE WHEN r->>'success' = 'true' THEN 'ok' ELSE coalesce(r->>'detail', r->>'error') END
-     FROM (SELECT pileteria.submit_reporte(9001, 'fx-llamada', 'bueno')::jsonb AS r) s$q$,
-  'err:42501|ok|42501|ok|42501|ok'),
  (19, 'imagen_url_valida: cualquier autenticado, anon no',
   $q$SELECT pileteria.imagen_url_valida('http://sb.test/storage/v1/object/public/reportes/a.jpg')::text$q$,
   'err:42501|true|true|true|true|true'),
@@ -593,9 +577,6 @@ INSERT INTO llamadas VALUES
   'err:42501|err:42501|err:42501|err:42501|err:42501|err:42501'),
  (33, 'notifications.unregister_push_token (de otro usuario) es interna',
   $q$SELECT 'ok' FROM (SELECT notifications.unregister_push_token('00000000-0000-0000-0000-0000000000c3'::uuid, 't')) s$q$,
-  'err:42501|err:42501|err:42501|err:42501|err:42501|err:42501'),
- (34, 'issue_worker_token es solo de la service_role',
-  $q$SELECT 'ok' FROM (SELECT * FROM public.issue_worker_token('00000000-0000-0000-0000-0000000000b2'::uuid, 'h', now() + interval '1 day', 'd', 3)) s$q$,
   'err:42501|err:42501|err:42501|err:42501|err:42501|err:42501'),
  (35, 'get_tareas_atrasadas es interna', $q$SELECT count(*)::text FROM pileteria.get_tareas_atrasadas()$q$, 'err:42501|err:42501|err:42501|err:42501|err:42501|err:42501'),
  (36, 'get_visitas_prolongadas es interna', $q$SELECT count(*)::text FROM pileteria.get_visitas_prolongadas(1)$q$, 'err:42501|err:42501|err:42501|err:42501|err:42501|err:42501'),

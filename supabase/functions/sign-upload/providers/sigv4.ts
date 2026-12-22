@@ -1,5 +1,5 @@
 // AWS Signature V4 mínimo para el almacenamiento compatible con S3 (Cloudflare R2): dirección prefirmada (query string) y
-// encabezado Authorization. Lo usa solo sign-upload v3; r2_signer.ts (v1/v2) no cambia.
+// encabezado Authorization. Lo usan sign-upload, sign-read y archivar-fotos-historico.
 
 const encoder = new TextEncoder();
 

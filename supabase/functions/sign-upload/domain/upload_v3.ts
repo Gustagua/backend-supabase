@@ -1,5 +1,5 @@
 // sign-upload versión 3 (SYNC-12): tipos, errores con código estable y reglas puras (validación y clave del objeto).
-// Contrato: docs-organizacion docs/contrato-sync.md §4. Las versiones 1 y 2 no usan nada de este archivo.
+// Contrato: docs-organizacion docs/contrato-sync.md §4. Es la única versión de sign-upload (las 1 y 2 se retiraron, #43).
 // La validación del cuerpo es un esquema zod (G-30); los errores siguen siendo los del contrato (`valor_fuera_de_rango`, 422).
 import { z } from '../../_shared/validation.ts';
 
@@ -167,15 +167,4 @@ export function construirClave(
     throw new ErrorV3('tipo_no_permitido', 'Tipo de archivo no permitido.', { detalle: tipo });
   }
   return `reportes/${userId}/${reporteLocalId}/${fotoId}.${ext}`;
-}
-
-/** Cómo leer la versión pedida: `accion` en el cuerpo, o la versión 3 por encabezado, query o `response_version`. */
-export function esPedidoV3(req: Request, cuerpo: Record<string, unknown>): boolean {
-  const url = new URL(req.url);
-  return (
-    typeof cuerpo.accion === 'string' ||
-    url.searchParams.get('v') === '3' ||
-    req.headers.get('x-sign-upload-version') === '3' ||
-    Number(cuerpo.response_version ?? 0) === 3
-  );
 }

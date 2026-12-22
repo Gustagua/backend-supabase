@@ -1,7 +1,7 @@
 -- pgTAP: issue #9 (G-08). Privilegios y search_path de las SECURITY DEFINER, y que siguen funcionando
 -- con search_path vacío (los cuerpos de plpgsql se resuelven al ejecutar: hay que correrlos).
 BEGIN;
-SELECT plan(36);
+SELECT plan(34);
 
 -- ---- Privilegios (consultas puntuales; el invariante general está en 00_esquema.sql)
 SELECT is((SELECT count(*)::int FROM unnest(ARRAY[
@@ -108,13 +108,6 @@ SELECT is((pileteria.add_product_to_report(
     (SELECT id FROM pileteria.reportes WHERE client_local_id = 'cli-9-1'), -1, 1, 'x', 'y', now(), 'k-9-1'))->>'error',
   'INVALID_ITEM', 'add_product_to_report() llega al INSERT con search_path vacío');
 RESET ROLE;
-
--- ---- issue_worker_token (service_role) con search_path vacío
-SET LOCAL ROLE service_role;
-SELECT is((SELECT count(*)::int FROM public.issue_worker_token(
-    '00000000-0000-0000-0000-0000000009c3', 'hash-9-1', now() + interval '1 day', 'dev', 5)), 1, 'issue_worker_token() emite un token');
-RESET ROLE;
-SELECT is((SELECT count(*)::int FROM public.worker_tokens WHERE token_hash = 'hash-9-1'), 1, 'el token quedó guardado');
 
 -- ---- Funciones invoker que también quedaron con search_path vacío
 SELECT is(array_length(worker.get_admins(), 1), 1, 'worker.get_admins() devuelve el admin');

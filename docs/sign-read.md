@@ -69,8 +69,8 @@ Valores solo en los secrets de cada proyecto; nunca en el repo.
 ## Pruebas
 
 - Deno (`supabase/functions/sign-read/*_test.ts`, sin red): 403 con la RLS cerrada, `id` inválido, 401, URL que manda el cliente ignorada, claves con `..`, bucket ajeno, carpeta de otro usuario, firma SigV4 con vencimiento, 503 reintentable y 500 sin filtrar el detalle.
-- El rate limit y el tope de `sign-upload` (backend-supabase#21 y #41) no cambian y siguen cubiertos por sus tests (`sign_upload_legacy_http_test.ts`, `sign_upload_v3_usecase_test.ts`, `9a_fotos_subidas.sql`, `9c_firmas_solicitadas.sql`).
+- El rate limit y el tope de `sign-upload` (backend-supabase#41) no cambian y siguen cubiertos por sus tests (`sign_upload_v3_usecase_test.ts`, `9a_fotos_subidas.sql`). El límite de las versiones 1 y 2 (#21) se retiró con ellas (#43).
 
 ## Pendiente de seguimiento
 
-Las fotos viejas se firman por la clave que sale de su URL. Para no depender de eso: una migración que complete `reporte_imagenes.clave` de las filas viejas y que la política INSERT y `submit_reporte` rechacen una URL cuya clave no sea de la carpeta del piletero. Es una issue aparte (no entra acá: toca el contrato de las apps instaladas).
+Las fotos viejas se firman por la clave que sale de su URL. Para no depender de eso: una migración que complete `reporte_imagenes.clave` de las filas viejas y que la política INSERT y `submit_reporte_v2` rechacen una URL cuya clave no sea de la carpeta del piletero. Es una issue aparte (no entra acá: toca el contrato de las apps instaladas).

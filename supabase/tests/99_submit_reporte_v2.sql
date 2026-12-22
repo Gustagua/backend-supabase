@@ -1,9 +1,8 @@
 -- pgTAP: issue #40 (SYNC-11; defectos D-07, D-08 y D-19 parcial; contrato docs/contrato-sync.md §2.1 y §3).
 -- pileteria.submit_reporte_v2: errores con código del contrato, idempotencia por (piletero, client_local_id),
 -- ids de foto (el reporte no espera a las fotos) y estado de cada foto en la respuesta.
--- La función actual (submit_reporte) no cambia de comportamiento.
 BEGIN;
-SELECT plan(82);
+SELECT plan(78);
 
 -- Devuelve {sqlstate, message, detail, hint} del error de una llamada (o NULL si no falla).
 CREATE FUNCTION pg_temp.err(p_sql TEXT) RETURNS TEXT[] LANGUAGE plpgsql AS $$
@@ -60,9 +59,9 @@ SELECT is((SELECT count(*)::int FROM pg_proc p, aclexplode(coalesce(p.proacl, ac
   0, 'PUBLIC no la ejecuta');
 SELECT is(has_function_privilege('authenticated', 'pileteria.submit_reporte_v2(bigint,text,text,text,timestamptz,jsonb,jsonb,jsonb,jsonb)', 'EXECUTE'),
   true, 'authenticated sí');
-SELECT has_function('pileteria', 'submit_reporte',
+SELECT hasnt_function('pileteria', 'submit_reporte',
   ARRAY['integer', 'text', 'text', 'text', 'timestamp with time zone', 'json', 'json', 'json', 'json'],
-  'la función actual submit_reporte sigue existiendo con su firma');
+  'la RPC anterior submit_reporte se retiró (#43)');
 SELECT has_column('pileteria', 'reporte_imagenes', 'foto_id', 'reporte_imagenes tiene foto_id');
 SELECT has_column('pileteria', 'reporte_imagenes', 'clave', 'reporte_imagenes tiene clave');
 SELECT col_is_null('pileteria', 'reporte_imagenes', 'url', 'la URL admite NULL (foto pendiente)');
@@ -306,23 +305,6 @@ SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000099b2
 SELECT is((SELECT count(*)::int FROM pileteria.reporte_imagenes WHERE reporte_id = (SELECT (r->>'reporte_id')::bigint FROM res WHERE n = 1)),
   0, 'Q no ve las fotos del reporte de P');
 RESET ROLE;
-
--- ---- La función actual no cambia de comportamiento
-SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000099a1', true);
-SELECT set_config('app.settings.supabase_url', 'http://sb.test', true);
-SET LOCAL ROLE authenticated;
-INSERT INTO res SELECT 7, pileteria.submit_reporte(9901, 'rep-99-v1', 'bueno', NULL, now(), '[]', '[]', '[]',
-  '[{"url":"http://sb.test/storage/v1/object/public/reportes/a.jpg"}]')::jsonb;
-INSERT INTO res SELECT 8, pileteria.submit_reporte(9902, 'rep-99-v1-ajena', 'bueno')::jsonb;
-INSERT INTO res SELECT 9, pileteria.submit_reporte(9901, 'rep-99-v1', 'bueno')::jsonb;
-RESET ROLE;
-SELECT is((SELECT r->>'success' FROM res WHERE n = 7), 'true', 'submit_reporte sigue aceptando un reporte con su URL');
-SELECT is((SELECT estado_foto || '|' || (foto_id IS NULL)::text FROM pileteria.reporte_imagenes
-  WHERE reporte_id = (SELECT (r->>'reporte_id')::bigint FROM res WHERE n = 7)),
-  'vinculada|true', 'sus fotos quedan vinculadas y sin foto_id, como hasta ahora');
-SELECT is((SELECT r->>'success' || '|' || (r->>'detail') FROM res WHERE n = 8), 'false|42501',
-  'submit_reporte sigue respondiendo success:false con el SQLSTATE (no cambia su formato de errores)');
-SELECT is((SELECT (r->>'already_exists')::boolean FROM res WHERE n = 9), true, 'y sigue siendo idempotente');
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -2,7 +2,7 @@
 
 Vía del motor de sincronización del mobile para enviar un reporte. Cubre los defectos D-07 (un rechazo del servidor se reintenta para siempre), D-08 (clave de idempotencia débil) y D-19 (parcial: hora con zona) de la auditoría de sincronización (§6.2). Contrato transversal: `docs/contrato-sync.md` §2.1 y §3 de `docs-organizacion`; decisiones en los ADR-006 y ADR-007 («primero el reporte, después las fotos», decisión de Cristian del 18/12/2026).
 
-`pileteria.submit_reporte` (la actual) **no cambia**: las apps instaladas siguen con ella, con su formato `success:false` y sus errores de siempre.
+La RPC anterior `pileteria.submit_reporte` (formato `success:false`) **se retiró** en backend-supabase#43, por las decisiones de Cristian del 18/12/2026 «Vers. mínima» (la app obliga a actualizar) y «Usuarios hoy» (nadie usa la app hoy, sin compatibilidad). `submit_reporte_v2` es la única RPC de envío de reportes.
 
 ## Llamada
 
@@ -33,13 +33,13 @@ Respuesta correcta (`jsonb`):
 
 ## Reglas
 
-- **Quién reporta**: un piletero o un supervisor de piletería con la pileta en una de sus cuentas, o un admin (decisión de Cristian del 21/12/2026, «Reportar»; el mismo criterio vale para `submit_reporte` y para el INSERT directo en `pileteria.reportes`). Otro rol, aunque tenga la cuenta, recibe `42501` `forbidden` (403: sesión válida sin permiso; «inválido» en el contrato). El reporte queda a nombre de quien lo envía.
+- **Quién reporta**: un piletero o un supervisor de piletería con la pileta en una de sus cuentas, o un admin (decisión de Cristian del 21/12/2026, «Reportar»; el mismo criterio vale para el INSERT directo en `pileteria.reportes`). Otro rol, aunque tenga la cuenta, recibe `42501` `forbidden` (403: sesión válida sin permiso; «inválido» en el contrato). El reporte queda a nombre de quien lo envía.
 - **Idempotente por `(piletero, client_local_id)`.** Dos pileteros con la misma clave no chocan (T-10). Repetir el envío devuelve el mismo reporte **sin cambiar sus datos**; las fotos declaradas que el reporte no conocía se **suman** y las que ya tenía no se duplican ni cambian de estado. La consulta de idempotencia va **antes** de las validaciones de contenido: un reintento cuya respuesta se perdió termina en `ya_estaba` aunque en el medio se haya borrado un producto o se le haya sacado la pileta. Dos envíos simultáneos con la misma clave los serializa el índice único `(piletero_id, client_local_id)`.
 - **Todo o nada.** Las validaciones corren antes de escribir; un rechazo no deja nada guardado (ni reporte ni fotos).
 - **Fotos.** Cada id declarado queda como fila de `pileteria.reporte_imagenes` con `estado_foto = 'pendiente'`, sin URL ni clave. El servidor **no arma la URL** acá: la foto la vincula `sign-upload` v3 (backend-supabase#41) cuando la confirma, que pasa la fila a `vinculada` y le pone `url` y `clave`. Un id repetido en la misma lista es una sola foto; el mismo id en reportes distintos no choca (la unicidad es por reporte).
 - **Estados de foto en la respuesta**: `pendiente` (declarada, todavía no llegó), `vinculada` (el servidor la tiene y la unió al reporte), `descartada` (el piletero la descartó con constancia; el reporte muestra «1 foto no se pudo enviar»). El estado `faltante` del contrato todavía no se emite: ver «Lo que queda para #41».
 - **Hora.** `p_realizado_en` es `timestamptz`: el servidor guarda el instante exacto que manda el teléfono (UTC con zona). `ultima_ejecucion` de la tarea solo avanza (migración 20261218210000, #37).
-- **Productos y tareas**: `item_id` y `tarea_id` tienen que existir; repetidos en el mismo reporte se rechazan. Los productos usan `cantidad >= 0`. Las mediciones usan un tipo existente y un valor dentro de `valor_min`/`valor_max` del tipo; el tipo 6 (`estado_piscina`) se ignora, como en `submit_reporte`.
+- **Productos y tareas**: `item_id` y `tarea_id` tienen que existir; repetidos en el mismo reporte se rechazan. Los productos usan `cantidad >= 0`. Las mediciones usan un tipo existente y un valor dentro de `valor_min`/`valor_max` del tipo; el tipo 6 (`estado_piscina`) se ignora, como en la RPC anterior.
 
 ## Errores
 
@@ -66,6 +66,6 @@ Un permiso denegado **con** sesión válida (`42501` + 403, por ejemplo si un de
 
 ## Lo que no cambia
 
-`pileteria.submit_reporte` y el insert directo en `pileteria.reporte_imagenes` (política `pileteria_reporte_imagenes_insert_authenticated`, que sigue exigiendo una URL permitida y ahora además solo admite la vía vieja: `foto_id` y `clave` nulos y `estado_foto = 'vinculada'`; esas columnas las fija el servidor, así que una foto `pendiente` o `descartada`, o una clave de objeto, no se pueden insertar a mano; la tabla además exige `foto_id` en toda foto `pendiente`). Las filas existentes quedan `vinculada`, con su URL, y `foto_id` nulo.
+El insert directo en `pileteria.reporte_imagenes` (política `pileteria_reporte_imagenes_insert_authenticated`, que sigue exigiendo una URL permitida y ahora además solo admite la vía vieja: `foto_id` y `clave` nulos y `estado_foto = 'vinculada'`; esas columnas las fija el servidor, así que una foto `pendiente` o `descartada`, o una clave de objeto, no se pueden insertar a mano; la tabla además exige `foto_id` en toda foto `pendiente`). Las filas existentes quedan `vinculada`, con su URL, y `foto_id` nulo.
 
 **Orden de despliegue** (informe §6.8): la web de supervisores tiene que mostrar una foto `pendiente` (sin URL) **antes** de que salga la app que usa esta función.

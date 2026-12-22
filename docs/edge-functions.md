@@ -28,7 +28,7 @@ supabase/functions/
 ├── check-overdue-tasks/          # Worker cron tareas atrasadas
 │   └── index.ts
 │
-├── sign-upload/                  # Firma de subidas de fotos a R2 (v1, v2 y v3: docs/sign-upload-v3.md)
+├── sign-upload/                  # Firma de subidas de fotos a R2 (solo v3: docs/sign-upload-v3.md)
 │   └── index.ts, application/, domain/, infra/, providers/
 │
 ├── sign-read/                    # Lectura firmada de fotos (links de corta duración: docs/sign-read.md)
@@ -54,18 +54,16 @@ Las funciones reportan sus errores a Sentry con `_shared/error-reporter.ts` (`re
 
 ## Validación de entradas y CORS (G-30)
 
-**Validación.** Toda función con cuerpo lo valida con un esquema [zod](https://zod.dev) (`npm:zod`, versión fijada) antes de usarlo; nada se castea con `as`. Los helpers están en `_shared/validation.ts` (`leerCuerpo`, `leerJson`, `validar`) y el esquema de cada función en su `schema.ts` (o `validate.ts` / `domain/`). Un cuerpo que no es JSON, que no es un objeto o que no cumple el esquema da **400** con el mensaje del primer problema, en español y con el campo: `{ "success": false, "error": "recipient_id: tiene que ser un UUID" }` (cada función conserva el formato de error que ya tenía: `{success,error}`, `{error,code}`). Los campos desconocidos se ignoran. **Excepción documentada** (decisión del orquestador, 21/12/2026, por coherencia con el contrato de sync y el ADR-007): `sign-read` y `sign-upload` v3 siguen respondiendo **422** `valor_fuera_de_rango` con `{codigo, mensaje, reintentable}` (`docs-organizacion/docs/contrato-sync.md` §4); el 400 vale para las demás funciones. El motor de sync clasifica por ese `codigo`.
+**Validación.** Toda función con cuerpo lo valida con un esquema [zod](https://zod.dev) (`npm:zod`, versión fijada) antes de usarlo; nada se castea con `as`. Los helpers están en `_shared/validation.ts` (`leerCuerpo`, `leerJson`, `validar`) y el esquema de cada función en su `schema.ts` (o `validate.ts` / `domain/`). Un cuerpo que no es JSON, que no es un objeto o que no cumple el esquema da **400** con el mensaje del primer problema, en español y con el campo: `{ "success": false, "error": "recipient_id: tiene que ser un UUID" }` (cada función conserva el formato de error que ya tenía: `{success,error}`, `{error,code}`). Los campos desconocidos se ignoran. **Excepción documentada** (decisión del orquestador, 21/12/2026, por coherencia con el contrato de sync y el ADR-007): `sign-read` y `sign-upload` siguen respondiendo **422** `valor_fuera_de_rango` con `{codigo, mensaje, reintentable}` (`docs-organizacion/docs/contrato-sync.md` §4); el 400 vale para las demás funciones. El motor de sync clasifica por ese `codigo`.
 
 | Función | Cuerpo validado |
 |---|---|
 | `create-worker` | `validate.ts` (email, password, nombre, roles, cuentas) |
-| `exchange-worker-token` | `{ workerToken }` |
-| `issue-worker-token` | `{ device_label? }` (opcional) |
 | `notifications-inbox` | `POST /read`: `{ id }` o `{ ids }`; `GET`: `limit` y `offset` |
 | `notify` | `/notify`, `/template`, `/batch` (`notify/schema.ts`) |
 | `notify-ingreso` | el cuerpo del trigger de ingresos |
 | `submit-reporte` | el reporte con sus mediciones, tareas, ítems e imágenes |
-| `sign-upload` | v1/v2: `files`/`filename`, `report_id`, `content_type`; v3: `domain/upload_v3.ts` |
+| `sign-upload` | `domain/upload_v3.ts` (`accion`, `foto_id`, `reporte_local_id`, `bytes`, `tipo`) |
 | `sign-read` | `{ id }` |
 | `archivar-fotos-historico` | `{ dry_run?, limite? }` (opcional; `dry_run` es true salvo `false` explícito) |
 | `check-overdue-tasks`, `check-overdue-visits` | no leen cuerpo |
