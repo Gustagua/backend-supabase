@@ -5,10 +5,13 @@
 -- piscinas de sus cuentas; el admin, a cualquiera. Decisión del orquestador: va con una RPC que aplica el preset, sin
 -- abrirle la escritura directa de `pileteria.tareas_piscina` (la RLS no cambia: solo el admin edita tareas sueltas).
 --
--- Hace en una sola transacción lo que la web hacía en varios pedidos (borrar las tareas de la piscina, insertar las del
--- preset con su frecuencia y copiar las reglas de alerta de cada `alert_preset_id`), así un corte en el medio ya no deja
--- la piscina sin tareas. Como la web, reemplaza la configuración: la tarea que ya estaba y sigue en el preset se crea de
--- nuevo (sin su última ejecución ni sus ajustes de alertas; pendiente de decisión, ver el PR de #100).
+-- Hace en una sola transacción lo que la web hacía en varios pedidos (dejar en la piscina las tareas del preset, con su
+-- frecuencia y las reglas de alerta de cada `alert_preset_id`), así un corte en el medio ya no deja la piscina sin tareas.
+--
+-- Decisión del orquestador (PR #101, aplica la de Cristian del 21/12 sobre contar el atraso desde la última ejecución): la
+-- tarea que ya estaba en la piscina y sigue en el preset conserva su última ejecución y, si estaban apagadas, sus alertas
+-- apagadas. Obligatoria, frecuencia, prioridad y reglas de alerta salen del preset (sin preset de alertas, las reglas por
+-- defecto). Las que no están en el preset se sacan y las nuevas se crean.
 --
 -- Devuelve cuántas tareas quedaron en la piscina. Errores: 42501 (sin permiso), PT404 `piscina_inexistente` y
 -- `preset_inexistente`.
@@ -53,10 +56,15 @@ BEGIN
       HINT = 'El preset ya no existe. Actualizá la lista y elegí otro.';
   END IF;
 
-  -- Las configuraciones de alertas de las tareas borradas se van con ellas (ON DELETE CASCADE).
-  DELETE FROM pileteria.tareas_piscina WHERE piscina_id = p_piscina_id;
+  -- Se sacan las que no están en el preset (sus configuraciones de alertas se van con ellas, ON DELETE CASCADE).
+  DELETE FROM pileteria.tareas_piscina tp
+  WHERE tp.piscina_id = p_piscina_id
+    AND NOT EXISTS (
+      SELECT 1 FROM pileteria.task_preset_items i WHERE i.preset_id = p_preset_id AND i.tarea_id = tp.tarea_id
+    );
 
-  -- El disparador de alta crea la configuración de alertas de cada tarea con su frecuencia.
+  -- Las nuevas se crean y las que siguen se actualizan: `ultima_ejecucion` no se toca (ni el id de la fila, así que sus
+  -- alertas siguen apagadas si lo estaban). Los disparadores llevan la frecuencia a la configuración de alertas.
   INSERT INTO pileteria.tareas_piscina (
     piscina_id, tarea_id, obligatorio, tipo_frecuencia, dias_semana, intervalo, dia_del_mes, prioridad
   )
@@ -64,10 +72,33 @@ BEGIN
          i.dia_del_mes, i.prioridad
   FROM pileteria.task_preset_items i
   WHERE i.preset_id = p_preset_id
-  ORDER BY i.orden, i.id;
+  ORDER BY i.orden, i.id
+  ON CONFLICT (tarea_id, piscina_id) DO UPDATE SET
+    obligatorio     = EXCLUDED.obligatorio,
+    tipo_frecuencia = EXCLUDED.tipo_frecuencia,
+    dias_semana     = EXCLUDED.dias_semana,
+    intervalo       = EXCLUDED.intervalo,
+    dia_del_mes     = EXCLUDED.dia_del_mes,
+    prioridad       = EXCLUDED.prioridad,
+    activo          = true;
   GET DIAGNOSTICS v_tareas = ROW_COUNT;
 
-  -- Reglas de alerta del preset de alertas de cada tarea (las que no tienen quedan con las reglas por defecto).
+  -- Toda tarea de la piscina queda con su configuración de alertas (una asignación vieja podía no tenerla).
+  INSERT INTO notifications.task_notification_config (
+    tarea_piscina_id, tipo_frecuencia, intervalo, dias_semana, dia_del_mes, ultima_ejecucion
+  )
+  SELECT tp.id, tp.tipo_frecuencia::TEXT, tp.intervalo, tp.dias_semana, tp.dia_del_mes, tp.ultima_ejecucion
+  FROM pileteria.tareas_piscina tp
+  WHERE tp.piscina_id = p_piscina_id
+  ON CONFLICT (tarea_piscina_id) DO NOTHING;
+
+  -- Reglas de alerta: las del preset de alertas de cada tarea y, si no tiene, las reglas por defecto. `enabled` no se toca.
+  UPDATE notifications.task_notification_config c
+     SET reglas = DEFAULT, alert_preset_id = NULL
+    FROM pileteria.tareas_piscina tp
+   WHERE tp.piscina_id = p_piscina_id
+     AND c.tarea_piscina_id = tp.id;
+
   UPDATE notifications.task_notification_config c
      SET reglas = ap.reglas, alert_preset_id = ap.id
     FROM pileteria.tareas_piscina tp
@@ -84,5 +115,6 @@ REVOKE EXECUTE ON FUNCTION pileteria.aplicar_preset(BIGINT, BIGINT) FROM PUBLIC,
 GRANT  EXECUTE ON FUNCTION pileteria.aplicar_preset(BIGINT, BIGINT) TO authenticated, service_role;
 
 COMMENT ON FUNCTION pileteria.aplicar_preset(BIGINT, BIGINT) IS
-'Aplica un preset de tareas a una piscina de forma atómica: reemplaza sus tareas por las del preset (frecuencia, prioridad
-y reglas de alerta). Admin: cualquier piscina; supervisor_pileteria: las de sus cuentas. Devuelve la cantidad de tareas.';
+'Aplica un preset de tareas a una piscina de forma atómica: deja las tareas del preset (frecuencia, prioridad y reglas de
+alerta); las que ya estaban conservan su última ejecución y sus alertas apagadas. Admin: cualquier piscina;
+supervisor_pileteria: las de sus cuentas. Devuelve la cantidad de tareas.';
