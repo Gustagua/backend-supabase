@@ -7,8 +7,8 @@
 --
 -- Hace en una sola transacción lo que la web hacía en varios pedidos (borrar las tareas de la piscina, insertar las del
 -- preset con su frecuencia y copiar las reglas de alerta de cada `alert_preset_id`), así un corte en el medio ya no deja
--- la piscina sin tareas. Como la web, reemplaza la configuración: la tarea que ya estaba y sigue en el preset se crea de
--- nuevo (sin su última ejecución ni sus ajustes de alertas; pendiente de decisión, ver el PR de #100).
+-- la piscina sin tareas. Qué conserva la tarea que ya estaba y sigue en el preset se decidió después: lo aplica
+-- 20261222140000, que redefine esta función.
 --
 -- Devuelve cuántas tareas quedaron en la piscina. Errores: 42501 (sin permiso), PT404 `piscina_inexistente` y
 -- `preset_inexistente`.
