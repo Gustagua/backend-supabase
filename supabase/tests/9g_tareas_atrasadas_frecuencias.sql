@@ -6,9 +6,12 @@
 -- vence el día siguiente a su última ejecución (hecha ayer → 0 días y no figura; anteayer → 1). Una tarea figura
 -- desde 1 día de atraso; nunca hecha figura con 999.
 -- Los timestamps se arman con CURRENT_DATE (la transacción de la prueba) y 14:00 del día, para no depender de la fecha de hoy.
+-- #100: «hoy» y el día de la última ejecución son los de Argentina, sea cual sea la zona de la sesión. Los datos se arman
+-- con la sesión en esa zona y al final se vuelve a consultar desde otras dos.
 -- Los casos mensuales parten del día 1 de un mes (sin el recorte de fin de mes de «+ 1 mes») para no depender de la fecha de hoy.
 BEGIN;
-SELECT plan(40);
+SET LOCAL timezone = 'America/Argentina/Buenos_Aires';
+SELECT plan(43);
 
 -- ---- Fixtures: un hotel con un piletero asignado y una piscina; una tarea por caso
 INSERT INTO auth.users (id) VALUES ('00000000-0000-0000-0000-0000000051a1');
@@ -131,6 +134,19 @@ SELECT is((SELECT count(*)::int FROM pileteria.get_tareas_atrasadas() r WHERE r.
 UPDATE pileteria.tareas_piscina SET intervalo = 2, tipo_frecuencia = 'cada_x_dias' WHERE tarea_id = 99604;
 SELECT is((SELECT dias_atraso FROM pileteria.get_tareas_atrasadas() r WHERE r.tarea_id = 99604), 2,
   'pasar a cada 2 días (hecha hace 4) la vuelve a listar, con 2 días de atraso desde que venció');
+
+-- ---- Hora de Argentina (#100): el resultado no cambia con la zona de la sesión. Entre las dos zonas cubren todo el día:
+-- siempre al menos una tiene otra fecha que Argentina, así un CURRENT_DATE en la función se nota a cualquier hora.
+CREATE TEMP TABLE en_argentina AS SELECT tarea_id, dias_atraso FROM pileteria.get_tareas_atrasadas();
+SET LOCAL timezone = 'Etc/GMT+12';
+SELECT set_eq('SELECT tarea_id, dias_atraso FROM pileteria.get_tareas_atrasadas()', 'SELECT * FROM en_argentina',
+  'con la sesión en UTC-12 da los mismos atrasos');
+SET LOCAL timezone = 'Pacific/Kiritimati';
+SELECT set_eq('SELECT tarea_id, dias_atraso FROM pileteria.get_tareas_atrasadas()', 'SELECT * FROM en_argentina',
+  'con la sesión en UTC+14 da los mismos atrasos');
+SET LOCAL timezone = 'UTC';
+SELECT set_eq('SELECT tarea_id, dias_atraso FROM pileteria.get_tareas_atrasadas()', 'SELECT * FROM en_argentina',
+  'con la sesión en UTC (como en Supabase) da los mismos atrasos');
 
 -- ---- Seguridad: la función sigue siendo del servidor
 SELECT is((SELECT proconfig FROM pg_proc WHERE oid = 'pileteria.get_tareas_atrasadas()'::regprocedure), ARRAY['search_path=""'],
