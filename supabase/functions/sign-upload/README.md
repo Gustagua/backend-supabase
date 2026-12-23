@@ -1,6 +1,6 @@
 # sign-upload
 
-Edge Function para firmar la subida de fotos a Cloudflare R2. Tiene **una sola versión, la 3** (sincronización del mobile): acciones `subir`, `confirmar` y `descartar`, clave determinística armada por el servidor, registro de subidas y errores con código estable. Documentación completa: [`docs/sign-upload-v3.md`](../../../docs/sign-upload-v3.md).
+Edge Function para firmar la subida de fotos a Cloudflare R2. Tiene **una sola versión, la 3** (sincronización del mobile): acciones `subir`, `confirmar`, `descartar` y `reemplazar`, clave determinística armada por el servidor, registro de subidas y errores con código estable. Documentación completa: [`docs/sign-upload-v3.md`](../../../docs/sign-upload-v3.md).
 
 Las versiones 1 y 2 (firmar varios archivos con `files`/`filename`, con respaldo en Supabase Storage) **se retiraron** (backend-supabase#43, decisiones de Cristian del 18/12/2026 «Vers. mínima» y «Usuarios hoy»). Un pedido sin `accion` responde `422 valor_fuera_de_rango` con `detalle: accion`; la app con versión mínima obligatoria muestra «Actualizá la app».
 

@@ -10,9 +10,9 @@
 --   pileteria.tarea_vencida(tipo, intervalo, ultima, hoy)   -> días de atraso (>= 1), 999 nunca hecha, NULL no atrasada
 --
 -- Son funciones puras (no leen tablas), SECURITY INVOKER, `SET search_path = ''` y solo para service_role (las llama
--- `get_tareas_atrasadas()` y quien más programe un cron del servidor). El día de `ultima_ejecucion` se toma en la zona
--- horaria de la sesión (UTC en Supabase), como antes: en qué zona se cuenta el día es una decisión pendiente de
--- Cristian (ver PR de lib-core#3). `hoy` es un parámetro (no CURRENT_DATE) para poder probar cualquier fecha.
+-- `get_tareas_atrasadas()` y quien más programe un cron del servidor). En qué zona horaria se cuenta el día quedó
+-- decidido después (Cristian, 22/12/2026: hora de Argentina): lo aplica 20261222130000, que redefine `tarea_vence_el` y
+-- `get_tareas_atrasadas()`. `hoy` es un parámetro (no CURRENT_DATE) para poder probar cualquier fecha.
 -- `get_tareas_atrasadas()` no cambia de firma ni de resultado: solo deja de repetir la lógica de frecuencia.
 -- =============================================================================
 

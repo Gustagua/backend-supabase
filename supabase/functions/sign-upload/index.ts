@@ -8,7 +8,7 @@ import { createFotosRegistroFromEnv } from './infra/fotos_registro.ts';
 import { loadV3Config } from './infra/config.ts';
 import { createR2ObjectsFromEnv } from './providers/r2_objects.ts';
 
-// sign-upload: una sola versión, la 3 (acciones subir, confirmar y descartar). Las versiones 1 y 2 se retiraron (#43).
+// sign-upload: una sola versión, la 3 (acciones subir, confirmar, descartar y reemplazar). Las versiones 1 y 2 se retiraron (#43).
 
 // Sin `Access-Control-Allow-Origin`: lo pone `conCors` según CORS_ALLOWED_ORIGINS (G-30).
 const corsHeaders = {

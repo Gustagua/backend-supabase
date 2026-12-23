@@ -4,7 +4,9 @@ import type {
   FirmarInput,
   FotoRegistrada,
   FotosRegistro,
+  ReemplazarInput,
   ResultadoFirmar,
+  ResultadoReemplazar,
 } from '../domain/fotos_registro.ts';
 import type {
   ObjectInfo,
@@ -63,6 +65,7 @@ interface Fila {
   tipo: string | null;
   bytes: number | null;
   creada: number;
+  reemplazadaPor?: string;
 }
 
 export class FakeRegistro implements FotosRegistro {
@@ -71,6 +74,36 @@ export class FakeRegistro implements FotosRegistro {
   readonly enReporte = new Map<string, 'pendiente' | 'vinculada' | 'descartada'>();
   reloj = 1_000_000;
   ventanaMs = 3_600_000;
+
+  /** Versión corta de `fotos_reemplazar`; las reglas completas las prueba pgTAP. */
+  reemplazar(input: ReemplazarInput): Promise<ResultadoReemplazar> {
+    const k = this.k(input.piletero, input.fotoId);
+    const f = this.filas.get(k);
+    const no = (resultado: ResultadoReemplazar['resultado']) =>
+      Promise.resolve({ resultado, clave: null });
+    if (f?.reporteLocalId && f.reporteLocalId !== input.reporteLocalId) return no('conflicto');
+    if (f?.reemplazadaPor) {
+      if (f.reemplazadaPor !== input.fotoNuevaId) return no('conflicto');
+    } else if (f?.estado === 'vinculada') {
+      return no('vinculada');
+    } else if (f?.estado === 'descartada') {
+      return no('descartada');
+    } else {
+      this.filas.set(k, {
+        ...(f ?? { clave: null, url: null, tipo: null, bytes: null, creada: this.reloj }),
+        estado: 'descartada',
+        reporteLocalId: input.reporteLocalId,
+        reemplazadaPor: input.fotoNuevaId,
+      });
+      if (this.enReporte.delete(input.fotoId)) {
+        const nueva = this.filas.get(this.k(input.piletero, input.fotoNuevaId));
+        const vinculada = nueva?.estado === 'subida' || nueva?.estado === 'vinculada';
+        if (nueva && vinculada) nueva.estado = 'vinculada';
+        this.enReporte.set(input.fotoNuevaId, vinculada ? 'vinculada' : 'pendiente');
+      }
+    }
+    return Promise.resolve({ resultado: 'reemplazada' as const, clave: f?.clave ?? null });
+  }
 
   private k(piletero: string, fotoId: string): string {
     return `${piletero}/${fotoId}`;

@@ -3,10 +3,12 @@
 -- lib-core (lib-core#3, G-22): la tabla de casos es la MISMA que test/scheduling/task_schedule_test.dart, con las
 -- mismas fechas absolutas (hoy = 22/12/2026) y los mismos resultados. Si se cambia un caso, se cambia en las dos.
 -- La hora de la última ejecución no cuenta (se toma el día). `esperado`: NULL = no figura; 999 = nunca hecha.
+-- #100 (y lib-core#17): la columna `ultima` es la hora de Argentina y el día se cuenta en esa zona, sea cual sea la de la
+-- sesión. Al final, los bordes (20:59, 21:00, 23:59, cambio de mes y de año) con la sesión en UTC y en otra zona.
 BEGIN;
-SELECT plan(46);
+SELECT plan(60);
 
-CREATE TEMP TABLE caso (n int PRIMARY KEY, descripcion text, tipo text, intervalo int, ultima timestamptz, hoy date, esperado int);
+CREATE TEMP TABLE caso (n int PRIMARY KEY, descripcion text, tipo text, intervalo int, ultima timestamp, hoy date, esperado int);
 INSERT INTO caso VALUES
   -- diaria: vence el día siguiente a su última ejecución
   (1,  'diaria hecha hoy: no figura',                       'diaria', 1, '2026-12-22 14:00', '2026-12-22', NULL),
@@ -55,13 +57,34 @@ INSERT INTO caso VALUES
   (34, 'intervalo nulo se toma como 1 (cada_x_dias hecha hace 3: 2 días)', 'cada_x_dias', NULL, '2026-12-19 14:00', '2026-12-22', 2);
 
 -- ---- Cada caso de la tabla
-SELECT is(pileteria.tarea_vencida(c.tipo, c.intervalo, c.ultima, c.hoy), c.esperado, c.descripcion)
+SELECT is(pileteria.tarea_vencida(c.tipo, c.intervalo, c.ultima AT TIME ZONE 'America/Argentina/Buenos_Aires', c.hoy), c.esperado,
+  c.descripcion)
 FROM caso c ORDER BY c.n;
 
 -- ---- Vencimiento
 SELECT is(pileteria.tarea_vence_el('semanal', 1, '2026-12-01 18:30'), '2026-12-08'::date, 'tarea_vence_el: semanal = día de la última ejecución + 7 (sin hora)');
 SELECT is(pileteria.tarea_vence_el('diaria', 1, NULL), NULL::date, 'tarea_vence_el: nunca hecha no tiene vencimiento');
 SELECT is(pileteria.tarea_vence_el(NULL, 1, '2026-12-01 18:30'), NULL::date, 'tarea_vence_el: sin frecuencia no tiene vencimiento');
+
+-- ---- Hora de Argentina: instantes con su desfase (-03). Una diaria hecha el día D vence D+1 y el D+2 lleva 1 día.
+CREATE TEMP TABLE borde (n int PRIMARY KEY, descripcion text, ultima timestamptz, vence date);
+INSERT INTO borde VALUES
+  (1, '20:59 de Argentina: cuenta ese día',                      '2026-12-20 20:59-03', '2026-12-21'),
+  (2, '21:00 de Argentina (00:00 UTC del día siguiente)',        '2026-12-20 21:00-03', '2026-12-21'),
+  (3, '23:59 de Argentina (02:59 UTC del día siguiente)',        '2026-12-20 23:59-03', '2026-12-21'),
+  (4, '00:00 de Argentina: ya es el día siguiente',              '2026-12-21 00:00-03', '2026-12-22'),
+  (5, 'cambio de mes: 30/11 a las 23:59 sigue siendo noviembre', '2026-11-30 23:59-03', '2026-12-01'),
+  (6, 'cambio de año: 31/12 a las 23:59 sigue siendo 2026',      '2026-12-31 23:59-03', '2027-01-01');
+
+SET LOCAL timezone = 'UTC';
+SELECT is(pileteria.tarea_vence_el('diaria', 1, b.ultima), b.vence, 'sesión en UTC: ' || b.descripcion) FROM borde b ORDER BY b.n;
+SET LOCAL timezone = 'Asia/Tokyo';
+SELECT is(pileteria.tarea_vence_el('diaria', 1, b.ultima), b.vence, 'sesión en Tokio: ' || b.descripcion) FROM borde b ORDER BY b.n;
+SELECT is(pileteria.tarea_vencida('diaria', 1, '2026-12-20 21:00-03', '2026-12-22'), 1,
+  'diaria hecha el 20 a las 21:00: el 22 lleva 1 día (en UTC parecía hecha el 21)');
+SELECT is(pileteria.tarea_vencida('mensual', 1, '2026-11-30 23:59-03', '2026-12-31'), 1,
+  'mensual hecha el 30/11 a las 23:59: venció el 30/12');
+SET LOCAL timezone = 'UTC';
 
 -- ---- Una sola regla: get_tareas_atrasadas() la usa y no repite lógica de frecuencia
 SELECT is((SELECT prosrc LIKE '%pileteria.tarea_vencida(%' FROM pg_proc WHERE oid = 'pileteria.get_tareas_atrasadas()'::regprocedure), true,

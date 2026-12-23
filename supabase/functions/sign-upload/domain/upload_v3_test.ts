@@ -108,3 +108,26 @@ Deno.test('parsearPedidoV3: cuando fallan varios campos informa el primero (foto
   assert.equal(detalle({ ...todoMal, foto_id: FOTO, reporte_local_id: 'r1' }), 'bytes');
   assert.equal(detalle({ ...todoMal, foto_id: FOTO, reporte_local_id: 'r1', bytes: 5 }), 'tipo');
 });
+
+Deno.test('reemplazar: pide foto_id, foto_id_nueva (distinta) y reporte_local_id', () => {
+  const vieja = '3F2B8C1E-9D4A-4E6F-8A1B-0C5D7E9F1A2B';
+  const nueva = '4a3c9d2f-0e5b-4f70-9b2c-1d6e8f0a2b3c';
+  assert.deepEqual(
+    parsearPedidoV3({ accion: 'reemplazar', foto_id: vieja, foto_id_nueva: nueva, reporte_local_id: 'rep_01' }),
+    { accion: 'reemplazar', fotoId: vieja.toLowerCase(), fotoNuevaId: nueva, reporteLocalId: 'rep_01' }
+  );
+  const malos: [Record<string, unknown>, string][] = [
+    [{ foto_id_nueva: nueva, reporte_local_id: 'r' }, 'foto_id'],
+    [{ foto_id: vieja, reporte_local_id: 'r' }, 'foto_id_nueva'],
+    [{ foto_id: vieja, foto_id_nueva: vieja.toLowerCase(), reporte_local_id: 'r' }, 'foto_id_nueva'],
+    [{ foto_id: vieja, foto_id_nueva: nueva }, 'reporte_local_id'],
+    [{ foto_id: vieja, foto_id_nueva: nueva, reporte_local_id: '../x' }, 'reporte_local_id'],
+  ];
+  for (const [cuerpo, campo] of malos) {
+    assert.throws(
+      () => parsearPedidoV3({ accion: 'reemplazar', ...cuerpo }),
+      (e: unknown) => e instanceof ErrorV3 && e.codigo === 'valor_fuera_de_rango' && e.options.detalle === campo,
+      campo
+    );
+  }
+});

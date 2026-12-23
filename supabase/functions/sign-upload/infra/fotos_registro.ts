@@ -4,7 +4,9 @@ import type {
   FirmarInput,
   FotoRegistrada,
   FotosRegistro,
+  ReemplazarInput,
   ResultadoFirmar,
+  ResultadoReemplazar,
 } from '../domain/fotos_registro.ts';
 import { ErrorV3 } from '../domain/upload_v3.ts';
 
@@ -101,6 +103,27 @@ export class SupabaseFotosRegistro implements FotosRegistro {
 
   async marcarFaltante(piletero: string, fotoId: string): Promise<void> {
     await this.rpc('fotos_marcar_faltante', { p_piletero_id: piletero, p_foto_id: fotoId });
+  }
+
+  async reemplazar(input: ReemplazarInput): Promise<ResultadoReemplazar> {
+    const d = await this.rpc('fotos_reemplazar', {
+      p_piletero_id: input.piletero,
+      p_foto_id: input.fotoId,
+      p_foto_nueva_id: input.fotoNuevaId,
+      p_reporte_local_id: input.reporteLocalId,
+    });
+    switch (d.resultado) {
+      case 'reemplazada':
+      case 'vinculada':
+      case 'descartada':
+      case 'conflicto':
+      case 'sin_acceso':
+        return { resultado: d.resultado, clave: d.clave ? String(d.clave) : null };
+      default:
+        throw new ErrorV3('error_interno', 'Respuesta inesperada del registro de subidas.', {
+          detalle: `fotos_reemplazar: ${String(d.resultado)}`,
+        });
+    }
   }
 }
 
