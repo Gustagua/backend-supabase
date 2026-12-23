@@ -32,6 +32,7 @@ Cada cambio de un catálogo deja una fila en `pileteria.sync_changes` (lo escrib
 - `p_limit`: por defecto 500, mínimo 1, máximo 1000 (la respuesta es un solo JSON: el `max_rows` de la API no la corta).
 - `hay_mas = true`: pedir otra página con el `cursor` devuelto, sin esperar. El teléfono **guarda el cursor solo cuando aplicó todos los cambios** de la respuesta; si algo falla, no lo avanza y vuelve a pedir desde el anterior (aplicar un cambio dos veces es inocuo: alta y cambio son upsert, baja es borrar si existe).
 - Los cambios salen en orden de cursor, no de `id`.
+- Una cuenta desactivada recibe el error `cuenta_desactivada` (`PT403`) en vez de una respuesta: el cursor no avanza ([`cuentas-desactivadas.md`](./cuentas-desactivadas.md)).
 
 ### El cursor
 

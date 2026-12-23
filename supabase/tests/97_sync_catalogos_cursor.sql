@@ -268,7 +268,7 @@ SELECT is((SELECT count(*)::int FROM pg_proc WHERE oid = 'pileteria.get_catalog_
   'get_catalog_changes es SECURITY INVOKER: manda la RLS');
 SELECT is((SELECT count(*)::int FROM pg_proc WHERE oid IN ('pileteria.track_cuenta_change()'::regprocedure, 'pileteria.track_user_cuenta_change()'::regprocedure)
            AND prosecdef AND proconfig = ARRAY['search_path=""']), 2, 'los dos triggers son SECURITY DEFINER con search_path vacío');
-SELECT is((SELECT count(*)::int FROM pg_policy WHERE polrelid = 'pileteria.sync_retencion'::regclass), 1, 'sync_retencion tiene RLS con una política');
+SELECT is((SELECT count(*)::int FROM pg_policy WHERE polrelid = 'pileteria.sync_retencion'::regclass AND polpermissive), 1, 'sync_retencion tiene RLS con una política');
 SELECT is(has_table_privilege('anon', 'pileteria.sync_retencion', 'SELECT'), false, 'anon no lee sync_retencion');
 SELECT is_empty($$SELECT p FROM unnest(ARRAY['INSERT','UPDATE','DELETE','TRUNCATE']) p WHERE has_table_privilege('authenticated', 'pileteria.sync_retencion', p)$$,
   'authenticated no escribe sync_retencion');

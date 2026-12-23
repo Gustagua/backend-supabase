@@ -62,6 +62,7 @@ Cuerpo: `{codigo, mensaje, reintentable, detalle?, retry_after?}`. El teléfono 
 |---|---|---|---|
 | `sin_sesion` | 401 | Sin sesión | Token ausente, inválido o vencido |
 | `sin_acceso` | 403 | Inválido | Al reemplazar, la foto es del reporte de otro usuario |
+| `cuenta_desactivada` | 403 | Inválido | La cuenta se desactivó: ninguna acción se atiende ([`cuentas-desactivadas.md`](./cuentas-desactivadas.md)) |
 | `valor_fuera_de_rango` | 422 | Inválido | Un campo no cumple el formato (`detalle` nombra cuál) |
 | `tipo_no_permitido` | 415 | Inválido | El tipo no está en la lista |
 | `limite` | 429 + `Retry-After` | Frenar | Demasiadas firmas del mismo usuario |

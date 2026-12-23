@@ -199,7 +199,7 @@ Agregar nuevo canal:
 
 **API para que usuarios lean sus notificaciones inapp.**
 
-Requiere autenticación con JWT del usuario (no service key).
+Requiere autenticación con JWT del usuario (no service key). Una cuenta desactivada recibe 403 `cuenta_desactivada` ([`cuentas-desactivadas.md`](./cuentas-desactivadas.md)).
 
 ### Endpoints
 

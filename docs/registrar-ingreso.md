@@ -37,6 +37,7 @@ Forma del contrato §2.1: `RAISE EXCEPTION` con SQLSTATE propio, `message` = có
 | `valor_fuera_de_rango` | `PT422` (422) | Inválido | Tipo, hotel, hora o ubicación inválidos; salida que no cuadra con su entrada |
 | `dato_repetido` | `PT409` (409) | Inválido | El `visita_id` es de otro piletero |
 | `sin_sesion` | `PT401` (401) | Sin sesión | La llamada no trae usuario |
+| `cuenta_desactivada` | `PT403` (403) | Inválido | La cuenta se desactivó. Va antes de todo lo demás, también de la idempotencia ([`cuentas-desactivadas.md`](./cuentas-desactivadas.md)) |
 
 ## Lo que no cambia
 

@@ -17,7 +17,7 @@ CREATE TABLE net._http_response (id bigint, status_code integer, content_type te
 SELECT has_schema('ops', 'existe el schema ops');
 SELECT has_table('ops', 'cron_runs', 'existe ops.cron_runs');
 SELECT is((SELECT relrowsecurity FROM pg_class WHERE oid = 'ops.cron_runs'::regclass), true, 'ops.cron_runs tiene RLS');
-SELECT is((SELECT count(*)::int FROM pg_policy WHERE polrelid = 'ops.cron_runs'::regclass), 1, 'ops.cron_runs tiene una política (solo lectura)');
+SELECT is((SELECT count(*)::int FROM pg_policy WHERE polrelid = 'ops.cron_runs'::regclass AND polpermissive), 1, 'ops.cron_runs tiene una política (solo lectura)');
 SELECT is_empty(
   $$SELECT p FROM unnest(ARRAY['INSERT','UPDATE','DELETE','TRUNCATE']) p
     WHERE has_table_privilege('authenticated', 'ops.cron_runs', p) OR has_table_privilege('anon', 'ops.cron_runs', p)$$,

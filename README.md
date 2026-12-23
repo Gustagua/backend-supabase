@@ -17,6 +17,8 @@ Parte del sistema [Gustagua](https://github.com/Gustagua). La arquitectura, los 
 
 Toda tabla expuesta lleva **RLS**: es la única barrera real, porque los clientes hablan directo con la base. La clave `service_role` solo existe del lado servidor (Edge Functions, scripts locales); **nunca va al repo ni a un cliente**. Los scripts de entorno local no llevan ninguna clave escrita: la sacan de `supabase status` o de variables de entorno. Los scripts de la migración one-shot GM → Gustagua (`scripts/migration/`) ya no están en el árbol: quedaron en el tag `archivo/migracion-gm-gustagua` (ver [`docs/scripts-locales.md`](./docs/scripts-locales.md)); en el monorepo original su `.env` se había commiteado, y **esa clave debe considerarse comprometida y rotarse**.
 
+**Cuentas desactivadas** (`worker.profiles.activo = false`): no leen ni envían datos. Toda tabla nueva suma la política `solo_cuenta_activa`: ver [`docs/cuentas-desactivadas.md`](./docs/cuentas-desactivadas.md).
+
 ## Desarrollo (Docker)
 
 Todo corre en Docker; no hace falta nada en el host salvo Docker.

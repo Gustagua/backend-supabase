@@ -8,6 +8,7 @@ export type AccionV3 = 'subir' | 'confirmar' | 'descartar' | 'reemplazar';
 export type CodigoErrorV3 =
   | 'sin_sesion'
   | 'sin_acceso'
+  | 'cuenta_desactivada'
   | 'valor_fuera_de_rango'
   | 'tipo_no_permitido'
   | 'limite'
@@ -25,6 +26,8 @@ export const ERRORES_V3: Record<
 > = {
   sin_sesion: { status: 401, reintentable: false },
   sin_acceso: { status: 403, reintentable: false },
+  // La cuenta se desactivó (#103): no sube, ni confirma, ni descarta.
+  cuenta_desactivada: { status: 403, reintentable: false },
   valor_fuera_de_rango: { status: 422, reintentable: false },
   tipo_no_permitido: { status: 415, reintentable: false },
   limite: { status: 429, reintentable: true },

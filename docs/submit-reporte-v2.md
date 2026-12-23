@@ -54,6 +54,7 @@ Forma del contrato §2.1: `RAISE EXCEPTION` con SQLSTATE propio, `message` = có
 | `dato_repetido` | `PT409` (409) | Inválido | `item_id=<id>`, `tarea_id=<id>` o `medicion_tipo_id=<id>` | Un producto, una tarea o una medición vienen repetidos |
 | `valor_fuera_de_rango` | `PT422` (422) | Inválido | el dato (`estado=…`, `medicion_tipo_id=…, valor=…`, `cantidad del item_id=…`, `foto_id=…`, `client_local_id`) | Un valor está fuera de su rango o tiene formato inválido: estado inexistente, medición fuera de sus límites o de un tipo inexistente, cantidad negativa, id de foto que no es UUID, listas que no son listas, falta la clave del reporte |
 | `sin_sesion` | `PT401` (401) | Sin sesión | | La llamada no trae usuario |
+| `cuenta_desactivada` | `PT403` (403) | Inválido | | La cuenta se desactivó. Va antes de todo lo demás, también de la idempotencia ([`cuentas-desactivadas.md`](./cuentas-desactivadas.md)) |
 | (SQLSTATE `40001`, `40P01`, `55P03`, `57014`, 5xx) | los de la base | Reintentar | | Conflicto pasajero de la base (contrato §2) |
 
 Un permiso denegado **con** sesión válida (`42501` + 403, por ejemplo si un despliegue olvida el `GRANT EXECUTE`) no es «sin sesión»: el contrato lo trata como inválido y se informa al servicio de errores.

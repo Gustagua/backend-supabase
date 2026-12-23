@@ -453,6 +453,7 @@ INSERT INTO matriz_funcs VALUES
  ('pileteria.vincular_foto_declarada()', 'D', '001'),
  ('pileteria.trigger_calcular_estado_medicion()', 'I', '111'),
  ('pileteria.validate_ingreso_pair()', 'I', '111'),
+ ('public.cuenta_activa()', 'D', '011'),
  ('public.current_uid()', 'D', '011'),
  ('public.has_any_role(text[])', 'D', '011'),
  ('public.has_role(text)', 'D', '011'),

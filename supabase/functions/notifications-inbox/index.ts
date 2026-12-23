@@ -17,6 +17,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { reportError } from "../_shared/error-reporter.ts";
+import { CODIGO_CUENTA_DESACTIVADA, consultarCuentaActiva } from "../_shared/cuenta_activa.ts";
 import { conCors } from "../_shared/cors.ts";
 import { leerCuerpo, validar } from "../_shared/validation.ts";
 import { listaQuerySchema, marcarLeidasSchema } from "./schema.ts";
@@ -290,6 +291,17 @@ Deno.serve(conCors(async (req: Request) => {
   }
   
   const userId = user.id;
+
+  // Cuenta desactivada (#103): las consultas de abajo van con la service role, que salta la RLS.
+  try {
+    if (!(await consultarCuentaActiva(supabaseAuth))) {
+      return errorResponse(CODIGO_CUENTA_DESACTIVADA, 403);
+    }
+  } catch (error) {
+    console.error("cuenta_activa error:", error);
+    await reportError(error, { function: 'notifications-inbox', req });
+    return errorResponse("Internal error", 500);
+  }
   
   // Routing
   const url = new URL(req.url);
