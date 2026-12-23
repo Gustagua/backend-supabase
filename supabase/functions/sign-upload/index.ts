@@ -1,4 +1,4 @@
-import { authenticateRequest } from './infra/auth.ts';
+import { authenticateRequest, cuentaActivaDelPedido } from './infra/auth.ts';
 import { logError, logInfo } from './infra/logger.ts';
 import { reportError } from '../_shared/error-reporter.ts';
 import { conCors } from '../_shared/cors.ts';
@@ -51,6 +51,7 @@ Deno.serve(conCors(async (req) => {
     const v3 = loadV3Config();
     const respuesta = await ejecutarV3(body, {
       autenticar: () => authenticateRequest(req),
+      cuentaActiva: () => cuentaActivaDelPedido(req),
       crearDeps: (userId) => ({
         userId,
         registro: createFotosRegistroFromEnv(),

@@ -1,6 +1,6 @@
 -- pgTAP: invariantes del esquema. Corre con scripts/db-test.sh después de db-migrate.sh.
 BEGIN;
-SELECT plan(13);
+SELECT plan(14);
 
 SELECT has_schema(s, format('existe el schema %s', s))
 FROM unnest(ARRAY['worker','clients','pileteria','stock','trabajos','audit','notifications','ops']) AS s;
@@ -18,8 +18,8 @@ SELECT is_empty(
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE c.relkind = 'r' AND c.relrowsecurity
       AND n.nspname IN ('worker','clients','pileteria','stock','trabajos','audit','notifications','ops')
-      AND NOT EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid)$$,
-  'toda tabla con RLS tiene al menos una política');
+      AND NOT EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid AND p.polpermissive)$$,
+  'toda tabla con RLS tiene al menos una política permisiva');
 
 -- Toda SECURITY DEFINER corre con search_path fijo y vacío (nombres calificados): sin esto un usuario
 -- puede anteponer un schema propio y hacer que la función ejecute su código con los privilegios del dueño.
@@ -52,6 +52,18 @@ SELECT is_empty(
       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
       AND NOT EXISTS (SELECT 1 FROM unnest(COALESCE(p.proconfig, '{}'::text[])) c WHERE c LIKE 'search_path=%')$$,
   'ninguna función de los schemas de negocio queda sin search_path fijo');
+
+-- Cuenta desactivada (#103): toda tabla de negocio con RLS (y storage.objects) lleva la política restrictiva
+-- `solo_cuenta_activa`. Una tabla nueva sin ella dejaría leer o escribir a una cuenta desactivada con sus filas propias.
+SELECT is_empty(
+  $$SELECT n.nspname || '.' || c.relname
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind IN ('r','p') AND c.relrowsecurity
+      AND (n.nspname IN ('worker','clients','pileteria','stock','trabajos','audit','notifications','ops')
+           OR (n.nspname = 'storage' AND c.relname = 'objects'))
+      AND NOT EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid AND p.polname = 'solo_cuenta_activa'
+                        AND NOT p.polpermissive)$$,
+  'toda tabla de negocio tiene la política restrictiva solo_cuenta_activa');
 
 SELECT * FROM finish();
 ROLLBACK;

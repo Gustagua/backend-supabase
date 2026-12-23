@@ -1,5 +1,6 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
+import { consultarCuentaActiva } from '../../_shared/cuenta_activa.ts';
 import { logWarn } from './logger.ts';
 
 export interface AuthenticatedUser {
@@ -68,4 +69,23 @@ export async function authenticateRequest(req: Request): Promise<AuthenticatedUs
     id: user.id,
     jwt,
   };
+}
+
+/** ¿Sigue activa la cuenta de quien llama? (#103). Con su propio JWT; va después de `authenticateRequest`. */
+export async function cuentaActivaDelPedido(req: Request): Promise<boolean> {
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
+  if (!supabaseUrl || !anonKey) {
+    throw new Error('Missing supabase env');
+  }
+
+  const userClient = createClient(supabaseUrl, anonKey, {
+    global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } },
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+  return await consultarCuentaActiva(userClient);
 }

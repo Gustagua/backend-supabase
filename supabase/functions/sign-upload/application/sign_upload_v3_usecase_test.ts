@@ -10,7 +10,9 @@ const FOTO = '3f2b8c1e-9d4a-4e6f-8a1b-0c5d7e9f1a2b';
 const FOTO2 = '4a3c9d2f-0e5b-4f70-9b2c-1d6e8f0a2b3c';
 const BASE = 'https://cdn.test';
 
-function entorno(opciones: { limite?: number; usuario?: string; sinSesion?: string } = {}) {
+function entorno(
+  opciones: { limite?: number; usuario?: string; sinSesion?: string; cuentaActiva?: () => Promise<boolean> } = {}
+) {
   const storage = new FakeStorage();
   const registro = new FakeRegistro();
   const reportados: unknown[] = [];
@@ -20,6 +22,7 @@ function entorno(opciones: { limite?: number; usuario?: string; sinSesion?: stri
         opciones.sinSesion
           ? Promise.reject(new Error(opciones.sinSesion))
           : Promise.resolve({ id: usuario }),
+      cuentaActiva: opciones.cuentaActiva ?? (() => Promise.resolve(true)),
       crearDeps: (userId) => ({
         userId,
         registro,
@@ -384,4 +387,60 @@ Deno.test('«reemplazar» la foto del reporte de otro: 403 sin_acceso, no reinte
   assert.equal(r.status, 403);
   assert.equal(r.body.codigo, 'sin_acceso');
   assert.equal(r.body.reintentable, false);
+});
+
+Deno.test('#103: cuenta desactivada: toda acción responde 403 cuenta_desactivada, no reintentable, sin tocar registro ni R2', async () => {
+  let activa = true;
+  const { llamar, registro, storage, reportados } = entorno({ cuentaActiva: () => Promise.resolve(activa) });
+  await llamar(subir());
+  storage.subirObjeto(`reportes/${USER}/rep_01/${FOTO}.jpg`, 5000);
+  activa = false;
+
+  const pedidos = [
+    subir(),
+    subir({ foto_id: FOTO2 }),
+    { accion: 'confirmar', foto_id: FOTO },
+    { accion: 'descartar', foto_id: FOTO },
+    { accion: 'reemplazar', foto_id: FOTO, foto_nueva_id: FOTO2, reporte_local_id: 'rep_01' },
+    {}, // ni siquiera se mira el pedido
+  ];
+  for (const pedido of pedidos) {
+    const r = await llamar(pedido);
+    assert.equal(r.status, 403);
+    assert.equal(r.body.codigo, 'cuenta_desactivada');
+    assert.equal(r.body.reintentable, false);
+    assert.ok(String(r.body.mensaje).includes('desactivada'));
+  }
+  assert.equal(reportados.length, 0);
+  assert.equal((await registro.obtener(USER, FOTO))?.estado, 'firmada', 'la foto quedó como estaba');
+  assert.equal(await registro.obtener(USER, FOTO2), null);
+
+  // Reactivada, sigue donde estaba.
+  activa = true;
+  assert.deepEqual((await llamar({ accion: 'confirmar', foto_id: FOTO })).body, { estado: 'subida' });
+});
+
+Deno.test('#103: si no se puede saber si la cuenta está activa, falla cerrado y reintentable', async () => {
+  const { llamar, registro, reportados } = entorno({ cuentaActiva: () => Promise.reject(new Error('cuenta_activa: caida')) });
+  const r = await llamar(subir());
+  assert.equal(r.status, 500);
+  assert.equal(r.body.codigo, 'error_interno');
+  assert.equal(r.body.reintentable, true);
+  assert.equal(reportados.length, 1);
+  assert.equal(await registro.obtener(USER, FOTO), null);
+});
+
+Deno.test('#103: sin sesión sigue siendo sin_sesion, no se consulta la cuenta', async () => {
+  let consultas = 0;
+  const { llamar } = entorno({
+    sinSesion: 'Auth fail',
+    cuentaActiva: () => {
+      consultas++;
+      return Promise.resolve(false);
+    },
+  });
+  const r = await llamar(subir());
+  assert.equal(r.status, 401);
+  assert.equal(r.body.codigo, 'sin_sesion');
+  assert.equal(consultas, 0);
 });

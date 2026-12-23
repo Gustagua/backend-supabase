@@ -37,7 +37,7 @@ RETURNS JSONB LANGUAGE sql AS $$
 -- ---- La tabla y sus privilegios
 SELECT has_table('pileteria', 'fotos_subidas', 'existe pileteria.fotos_subidas');
 SELECT is((SELECT relrowsecurity FROM pg_class WHERE oid = 'pileteria.fotos_subidas'::regclass), true, 'con RLS activa');
-SELECT is((SELECT count(*)::int FROM pg_policies WHERE schemaname = 'pileteria' AND tablename = 'fotos_subidas'), 1, 'con una política explícita (SELECT propias)');
+SELECT is((SELECT count(*)::int FROM pg_policies WHERE schemaname = 'pileteria' AND tablename = 'fotos_subidas' AND permissive = 'PERMISSIVE'), 1, 'con una política explícita (SELECT propias)');
 SELECT is(has_table_privilege('authenticated', 'pileteria.fotos_subidas', 'INSERT')
        OR has_table_privilege('authenticated', 'pileteria.fotos_subidas', 'UPDATE')
        OR has_table_privilege('authenticated', 'pileteria.fotos_subidas', 'DELETE'), false, 'authenticated no escribe directo');

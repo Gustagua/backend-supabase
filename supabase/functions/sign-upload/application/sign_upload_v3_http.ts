@@ -7,6 +7,8 @@ import { handleSignUploadV3 } from './sign_upload_v3_usecase.ts';
 export interface ContextoV3 {
   /** Valida el JWT del pedido; lanza `Error('Missing auth' | 'Auth fail')` si no hay sesión válida. */
   readonly autenticar: () => Promise<{ readonly id: string }>;
+  /** ¿La cuenta de quien llama sigue activa? (#103). Si no se puede saber, lanza. */
+  readonly cuentaActiva: () => Promise<boolean>;
   readonly crearDeps: (userId: string) => SignUploadV3Deps;
   /** Se llama con los errores inesperados (los 5xx que no son del almacenamiento), para Sentry. */
   readonly reportar?: (error: unknown) => Promise<unknown>;
@@ -55,6 +57,14 @@ export async function ejecutarV3(
         throw new ErrorV3('sin_sesion', 'Tu sesión venció. Iniciá sesión de nuevo.');
       }
       throw new ErrorV3('error_interno', 'No se pudo validar la sesión.', { detalle: msg });
+    }
+
+    // Va antes de validar el pedido y de armar las dependencias: una cuenta desactivada no llega al registro ni a R2.
+    if (!(await ctx.cuentaActiva())) {
+      throw new ErrorV3(
+        'cuenta_desactivada',
+        'Tu cuenta está desactivada, así que no se puede enviar. Lo que cargaste sigue en este teléfono. Avisá a tu supervisor.'
+      );
     }
 
     const pedido = parsearPedidoV3(cuerpo);
