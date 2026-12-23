@@ -1,4 +1,4 @@
-// sign-upload versión 3 (SYNC-12): subir, confirmar y descartar una foto. Idempotente en cada paso.
+// sign-upload versión 3 (SYNC-12): subir, confirmar, descartar y reemplazar una foto. Idempotente en cada paso.
 // Contrato: docs-organizacion docs/contrato-sync.md §4; ADR-006 (sin tope de tamaño, tamaño declarado atado, sin respaldo
 // en Supabase Storage) y ADR-009 (R2 detrás de Supabase).
 import type { FotosRegistro } from '../domain/fotos_registro.ts';
@@ -30,6 +30,8 @@ export async function handleSignUploadV3(
         return await confirmar(pedido.fotoId, deps);
       case 'descartar':
         return await descartar(pedido.fotoId, deps);
+      case 'reemplazar':
+        return await reemplazar(pedido, deps);
     }
   } catch (error) {
     if (error instanceof StorageUnavailableError) {
@@ -182,14 +184,46 @@ async function descartar(fotoId: string, deps: SignUploadV3Deps): Promise<Respue
   const r = await deps.registro.descartar(deps.userId, fotoId);
   // Una foto ya vinculada no se descarta (no se pierde un dato del piletero): el teléfono la da por hecha.
   if (r.resultado === 'vinculada') return { estado: 'vinculada' };
-  // Si el objeto existía se borra. Si el almacenamiento falla, se responde reintentar: descartar es idempotente y repite el borrado.
-  if (r.clave && deps.storage.isAvailable()) {
-    await deps.storage.delete(r.clave);
-  } else if (r.clave) {
+  await borrarObjeto(deps, r.clave);
+  return { estado: 'descartada' };
+}
+
+/** Si el objeto existía se borra. Si el almacenamiento falla, se responde reintentar: el pedido es idempotente y repite el borrado. */
+async function borrarObjeto(deps: SignUploadV3Deps, clave: string | null): Promise<void> {
+  if (!clave) return;
+  if (!deps.storage.isAvailable()) {
     throw new ErrorV3(
       'almacenamiento_no_disponible',
       'El almacenamiento de fotos no está disponible. Se reintenta solo.'
     );
   }
-  return { estado: 'descartada' };
+  await deps.storage.delete(clave);
+}
+
+async function reemplazar(
+  pedido: Extract<PedidoV3, { accion: 'reemplazar' }>,
+  deps: SignUploadV3Deps
+): Promise<RespuestaV3> {
+  const r = await deps.registro.reemplazar({
+    piletero: deps.userId,
+    fotoId: pedido.fotoId,
+    fotoNuevaId: pedido.fotoNuevaId,
+    reporteLocalId: pedido.reporteLocalId,
+  });
+  switch (r.resultado) {
+    case 'sin_acceso':
+      throw new ErrorV3('sin_acceso', 'Esa foto es de un reporte de otro usuario: no se puede reemplazar.');
+    case 'conflicto':
+      throw new ErrorV3('dato_repetido', 'Esa foto ya pertenece a otro reporte o ya se reemplazó por otra.', {
+        detalle: 'foto_id',
+      });
+    case 'descartada':
+      throw new ErrorV3('foto_descartada', 'Esa foto se descartó y ya no se reemplaza.');
+    case 'vinculada':
+      // Una foto ya vinculada no se reemplaza (no se pierde un dato del piletero): el teléfono la da por hecha.
+      return { estado: 'vinculada' };
+    case 'reemplazada':
+      await borrarObjeto(deps, r.clave);
+      return { estado: 'reemplazada' };
+  }
 }

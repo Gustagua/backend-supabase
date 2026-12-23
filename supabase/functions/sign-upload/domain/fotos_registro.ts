@@ -49,6 +49,19 @@ export type ResultadoFirmar =
   | { readonly resultado: 'conflicto' }
   | { readonly resultado: 'limite'; readonly retryAfterSeg: number };
 
+export interface ReemplazarInput {
+  readonly piletero: string;
+  readonly fotoId: string;
+  readonly fotoNuevaId: string;
+  readonly reporteLocalId: string;
+}
+
+export interface ResultadoReemplazar {
+  readonly resultado: 'reemplazada' | 'vinculada' | 'descartada' | 'conflicto' | 'sin_acceso';
+  /** Clave del objeto de la foto vieja (solo con `reemplazada`), para borrarlo. */
+  readonly clave: string | null;
+}
+
 export interface FotosRegistro {
   firmar(input: FirmarInput): Promise<ResultadoFirmar>;
   obtener(piletero: string, fotoId: string): Promise<FotoRegistrada | null>;
@@ -61,4 +74,5 @@ export interface FotosRegistro {
     fotoId: string
   ): Promise<{ resultado: 'descartada' | 'vinculada'; clave: string | null }>;
   marcarFaltante(piletero: string, fotoId: string): Promise<void>;
+  reemplazar(input: ReemplazarInput): Promise<ResultadoReemplazar>;
 }

@@ -281,3 +281,107 @@ Deno.test('un usuario no ve ni confirma las fotos de otro', async () => {
   const r = await llamar({ accion: 'confirmar', foto_id: FOTO }, OTRO);
   assert.equal(r.body.codigo, 'no_encontrada');
 });
+
+// ---- «reemplazar» (#100): la base real la prueba pgTAP (9n_reemplazar_foto.sql); acá, la capa HTTP y el objeto.
+
+const reemplazar = (extra: Record<string, unknown> = {}) => ({
+  accion: 'reemplazar',
+  foto_id: FOTO,
+  foto_id_nueva: FOTO2,
+  reporte_local_id: 'rep_01',
+  ...extra,
+});
+
+Deno.test('«reemplazar»: la vieja deja de esperarse, se borra su objeto, la nueva queda declarada y repetirlo da lo mismo', async () => {
+  const { llamar, storage, registro } = entorno();
+  const vieja = await llamar(subir());
+  const clave = claveDe(vieja).replace('/bucket/', '');
+  storage.subirObjeto(clave, 123); // lo que haya llegado de la foto que falló
+  registro.enReporte.set(FOTO, 'pendiente');
+
+  const r = await llamar(reemplazar());
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { estado: 'reemplazada' });
+  assert.ok(storage.borrados.includes(clave));
+  assert.equal(registro.enReporte.has(FOTO), false);
+  assert.equal(registro.enReporte.get(FOTO2), 'pendiente');
+  assert.deepEqual((await llamar(reemplazar())).body, { estado: 'reemplazada' });
+
+  // La vieja no vuelve: ni firma ni confirmación.
+  assert.equal((await llamar(subir())).body.codigo, 'foto_descartada');
+  assert.equal((await llamar({ accion: 'confirmar', foto_id: FOTO })).body.codigo, 'foto_descartada');
+});
+
+Deno.test('«reemplazar» con la nueva ya subida: queda vinculada', async () => {
+  const { llamar, storage, registro } = entorno();
+  await llamar(subir());
+  registro.enReporte.set(FOTO, 'pendiente');
+  const nueva = await llamar(subir({ foto_id: FOTO2 }));
+  storage.subirObjeto(claveDe(nueva).replace('/bucket/', ''), 5000);
+  assert.equal((await llamar({ accion: 'confirmar', foto_id: FOTO2 })).body.estado, 'subida');
+
+  assert.equal((await llamar(reemplazar())).body.estado, 'reemplazada');
+  assert.equal(registro.enReporte.get(FOTO2), 'vinculada');
+});
+
+Deno.test('«reemplazar» antes de que la nueva se haya pedido: al confirmarla se vincula', async () => {
+  const { llamar, storage, registro } = entorno();
+  await llamar(subir());
+  registro.enReporte.set(FOTO, 'pendiente');
+  assert.equal((await llamar(reemplazar())).body.estado, 'reemplazada');
+
+  const nueva = await llamar(subir({ foto_id: FOTO2 }));
+  storage.subirObjeto(claveDe(nueva).replace('/bucket/', ''), 5000);
+  assert.equal((await llamar({ accion: 'confirmar', foto_id: FOTO2 })).body.estado, 'vinculada');
+});
+
+Deno.test('«reemplazar» una foto ya vinculada no toca nada: responde «vinculada»', async () => {
+  const { llamar, storage, registro } = entorno();
+  const vieja = await llamar(subir());
+  storage.subirObjeto(claveDe(vieja).replace('/bucket/', ''), 5000);
+  registro.enReporte.set(FOTO, 'pendiente');
+  await llamar({ accion: 'confirmar', foto_id: FOTO });
+
+  const r = await llamar(reemplazar());
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { estado: 'vinculada' });
+  assert.equal(storage.borrados.length, 0);
+  assert.equal(registro.enReporte.get(FOTO), 'vinculada');
+});
+
+Deno.test('«reemplazar»: errores del contrato (descartada, otra ya la reemplazó, sin sesión, almacenamiento caído)', async () => {
+  const { llamar, storage } = entorno();
+  await llamar({ accion: 'descartar', foto_id: FOTO });
+  const descartada = await llamar(reemplazar());
+  assert.equal(descartada.status, 409);
+  assert.equal(descartada.body.codigo, 'foto_descartada');
+
+  const otra = entorno();
+  const vieja = await otra.llamar(subir());
+  assert.equal((await otra.llamar(reemplazar())).status, 200);
+  const repetida = await otra.llamar(reemplazar({ foto_id_nueva: '5b4d0e3a-1f6c-4a81-8c3d-2e7f9a1b3c4d' }));
+  assert.equal(repetida.status, 409);
+  assert.equal(repetida.body.codigo, 'dato_repetido');
+
+  // Con el almacenamiento caído el reemplazo queda hecho y el borrado se reintenta.
+  otra.storage.caido = true;
+  const caido = await otra.llamar(reemplazar());
+  assert.equal(caido.status, 503);
+  assert.equal(caido.body.reintentable, true);
+  otra.storage.caido = false;
+  assert.equal((await otra.llamar(reemplazar())).status, 200);
+  assert.ok(otra.storage.borrados.includes(claveDe(vieja).replace('/bucket/', '')));
+
+  const sinSesion = entorno({ sinSesion: 'Missing auth' });
+  assert.equal((await sinSesion.llamar(reemplazar())).status, 401);
+  assert.equal(storage.borrados.length, 0);
+});
+
+Deno.test('«reemplazar» la foto del reporte de otro: 403 sin_acceso, no reintentable', async () => {
+  const { llamar, registro } = entorno();
+  registro.reemplazar = () => Promise.resolve({ resultado: 'sin_acceso', clave: null });
+  const r = await llamar(reemplazar());
+  assert.equal(r.status, 403);
+  assert.equal(r.body.codigo, 'sin_acceso');
+  assert.equal(r.body.reintentable, false);
+});

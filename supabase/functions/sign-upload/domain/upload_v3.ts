@@ -3,10 +3,11 @@
 // La validación del cuerpo es un esquema zod (G-30); los errores siguen siendo los del contrato (`valor_fuera_de_rango`, 422).
 import { z } from '../../_shared/validation.ts';
 
-export type AccionV3 = 'subir' | 'confirmar' | 'descartar';
+export type AccionV3 = 'subir' | 'confirmar' | 'descartar' | 'reemplazar';
 
 export type CodigoErrorV3 =
   | 'sin_sesion'
+  | 'sin_acceso'
   | 'valor_fuera_de_rango'
   | 'tipo_no_permitido'
   | 'limite'
@@ -23,6 +24,7 @@ export const ERRORES_V3: Record<
   { readonly status: number; readonly reintentable: boolean }
 > = {
   sin_sesion: { status: 401, reintentable: false },
+  sin_acceso: { status: 403, reintentable: false },
   valor_fuera_de_rango: { status: 422, reintentable: false },
   tipo_no_permitido: { status: 415, reintentable: false },
   limite: { status: 429, reintentable: true },
@@ -70,7 +72,15 @@ export interface PedidoDescartar {
   readonly fotoId: string;
 }
 
-export type PedidoV3 = PedidoSubir | PedidoConfirmar | PedidoDescartar;
+/** La foto `fotoNuevaId` ocupa el lugar de `fotoId` en el reporte `reporteLocalId`. */
+export interface PedidoReemplazar {
+  readonly accion: 'reemplazar';
+  readonly fotoId: string;
+  readonly fotoNuevaId: string;
+  readonly reporteLocalId: string;
+}
+
+export type PedidoV3 = PedidoSubir | PedidoConfirmar | PedidoDescartar | PedidoReemplazar;
 
 export type RespuestaV3 =
   | {
@@ -82,7 +92,7 @@ export type RespuestaV3 =
       readonly motivo?: 'faltante';
     }
   | { readonly estado: 'ya_subida' }
-  | { readonly estado: 'subida' | 'vinculada' | 'descartada' };
+  | { readonly estado: 'subida' | 'vinculada' | 'descartada' | 'reemplazada' };
 
 /** Tipos de imagen permitidos (R2-03 / #21: jpeg, png, webp, heic, heif) y la extensión de cada uno en la clave. */
 export const TIPOS_PERMITIDOS: Readonly<Record<string, string>> = {
@@ -103,6 +113,7 @@ function fueraDeRango(detalle: string, mensaje: string): ErrorV3 {
 
 const MENSAJES_CAMPO: Record<string, string> = {
   foto_id: 'foto_id tiene que ser un UUID.',
+  foto_id_nueva: 'foto_id_nueva tiene que ser un UUID distinto de foto_id.',
   reporte_local_id: 'reporte_local_id solo admite letras, números, guion y guion bajo (hasta 100).',
   bytes: 'bytes tiene que ser un entero mayor que cero.',
   tipo: 'Falta el tipo de archivo.',
@@ -111,6 +122,11 @@ const MENSAJES_CAMPO: Record<string, string> = {
 // Un campo por clave y en el orden en que se informa el primer error: foto_id, reporte_local_id, bytes, tipo.
 const fotoIdSchema = z.string().regex(UUID_RE);
 const confirmarSchema = z.object({ foto_id: fotoIdSchema });
+const reemplazarSchema = z.object({
+  foto_id: fotoIdSchema,
+  foto_id_nueva: fotoIdSchema,
+  reporte_local_id: z.string().regex(REPORTE_LOCAL_ID_RE),
+});
 const subirSchema = z.object({
   foto_id: fotoIdSchema,
   reporte_local_id: z.string().regex(REPORTE_LOCAL_ID_RE),
@@ -132,8 +148,17 @@ export function parsearPedidoV3(cuerpo: Record<string, unknown>): PedidoV3 {
   if (accion === 'confirmar' || accion === 'descartar') {
     return { accion, fotoId: validarCampos(confirmarSchema, cuerpo).foto_id.toLowerCase() };
   }
+  if (accion === 'reemplazar') {
+    const r = validarCampos(reemplazarSchema, cuerpo);
+    const fotoId = r.foto_id.toLowerCase();
+    const fotoNuevaId = r.foto_id_nueva.toLowerCase();
+    if (fotoId === fotoNuevaId) {
+      throw fueraDeRango('foto_id_nueva', MENSAJES_CAMPO.foto_id_nueva);
+    }
+    return { accion, fotoId, fotoNuevaId, reporteLocalId: r.reporte_local_id };
+  }
   if (accion !== 'subir') {
-    throw fueraDeRango('accion', 'accion tiene que ser subir, confirmar o descartar.');
+    throw fueraDeRango('accion', 'accion tiene que ser subir, confirmar, descartar o reemplazar.');
   }
 
   const datos = validarCampos(subirSchema, cuerpo);

@@ -63,7 +63,7 @@ Las funciones reportan sus errores a Sentry con `_shared/error-reporter.ts` (`re
 | `notify` | `/notify`, `/template`, `/batch` (`notify/schema.ts`) |
 | `notify-ingreso` | el cuerpo del trigger de ingresos |
 | `submit-reporte` | el reporte con sus mediciones, tareas, ítems e imágenes |
-| `sign-upload` | `domain/upload_v3.ts` (`accion`, `foto_id`, `reporte_local_id`, `bytes`, `tipo`) |
+| `sign-upload` | `domain/upload_v3.ts` (`accion`, `foto_id`, `foto_id_nueva`, `reporte_local_id`, `bytes`, `tipo`) |
 | `sign-read` | `{ id }` |
 | `archivar-fotos-historico` | `{ dry_run?, limite? }` (opcional; `dry_run` es true salvo `false` explícito) |
 | `check-overdue-tasks`, `check-overdue-visits` | no leen cuerpo |

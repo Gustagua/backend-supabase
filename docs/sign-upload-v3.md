@@ -6,7 +6,7 @@ Es la **única** versión de `sign-upload`: las versiones 1 y 2 (firma de varios
 
 ## Cómo se pide
 
-`accion` en el cuerpo (`subir`, `confirmar` o `descartar`). Todo pedido exige `Authorization: Bearer <JWT del usuario>`. Un cuerpo vacío o que no es un objeto JSON se trata como `{}` y responde el mismo `422 valor_fuera_de_rango` sobre `accion`.
+`accion` en el cuerpo (`subir`, `confirmar`, `descartar` o `reemplazar`). Todo pedido exige `Authorization: Bearer <JWT del usuario>`. Un cuerpo vacío o que no es un objeto JSON se trata como `{}` y responde el mismo `422 valor_fuera_de_rango` sobre `accion`.
 
 ## Pedidos y respuestas
 
@@ -17,12 +17,32 @@ Siempre `POST` con cuerpo JSON. El teléfono no conoce R2: hace el `PUT` a la di
 | `{accion: "subir", foto_id, reporte_local_id, bytes, tipo}` | `{estado: "subir", url, encabezados, vence_en}` — o `{estado: "ya_subida"}` |
 | `{accion: "confirmar", foto_id}` | `{estado: "subida"}` o `{estado: "vinculada"}` |
 | `{accion: "descartar", foto_id}` | `{estado: "descartada"}` |
+| `{accion: "reemplazar", foto_id, foto_id_nueva, reporte_local_id}` | `{estado: "reemplazada"}` — o `{estado: "vinculada"}` |
 
 - `foto_id`: UUID generado en el teléfono al capturar. `reporte_local_id`: la misma clave que el reporte envía como `client_local_id`; solo letras, números, `-` y `_` (hasta 100): entra en la clave del objeto. `bytes`: entero mayor que cero (el tamaño del archivo; **sin tope**). `tipo`: `image/jpeg`, `image/png`, `image/webp`, `image/heic` o `image/heif`.
 - `subir` devuelve la dirección **prefirmada** (`url`), los `encabezados` que el teléfono tiene que mandar tal cual en el `PUT` (`Content-Type`, `Content-Length` con el tamaño declarado y `If-None-Match: *`) y `vence_en` (15 minutos; `SIGN_UPLOAD_V3_URL_TTL_SECONDS`, tope 1 hora).
 - `subir` responde `ya_subida` solo si el servidor tiene la foto confirmada **y su objeto sigue en el almacenamiento**. Si el registro la daba por subida o vinculada pero el objeto ya no está, es el estado `faltante` del contrato (decisión del orquestador, 20/12/2026): la respuesta es `estado: "subir"` con `motivo: "faltante"`, el registro vuelve a `firmada` y su fila en el reporte a `pendiente`. Es el único caso en que `sign-upload` emite `faltante`; `submit_reporte_v2` no lo emite.
 - `confirmar` consulta el objeto en R2 (`HEAD`): si existe y pesa lo declarado, lo marca subido y, si el reporte ya declaró la foto, lo vincula (`vinculada`). Repetirlo da el mismo resultado.
 - `descartar` es idempotente, deja constancia aunque la foto nunca se haya firmado y borra el objeto si existía. Una foto **ya vinculada** no se descarta (no se pierde un dato del piletero): responde `vinculada` y no toca nada.
+
+## Reemplazar una foto
+
+Para «Sacar de nuevo» (backend-supabase#100, decisión de Cristian del 22/12/2026 «El servidor reemplaza»): la foto `foto_id_nueva` ocupa el lugar de `foto_id` en el reporte `reporte_local_id`.
+
+- **La vieja deja de esperarse, sin constancia**: no cuenta en «faltan N fotos» ni en «N fotos no se pudieron enviar». **La nueva queda declarada** en el reporte y se vincula al confirmarse. No hace falta reenviar el reporte.
+- **Cualquier orden**: antes o después de `subir` y `confirmar` de la nueva (si ya estaba subida, queda `vinculada` en el acto) y antes o después de que llegue el reporte (si llega después, declarando la vieja, el servidor pone la nueva en su lugar; la respuesta de `submit_reporte_v2` trae la nueva y no la vieja).
+- **Idempotente**: repetir el mismo pedido responde `reemplazada` sin cambiar nada. Si se sacó de nuevo dos veces (1→2 y 2→3), los dos pedidos sirven en cualquier orden y queda la 3.
+- `estado: "reemplazada"` es la confirmación: recién ahí el teléfono puede borrar el archivo viejo. El servidor borra el objeto de la vieja si existía; si el almacenamiento falla responde `almacenamiento_no_disponible` (503) con el reemplazo ya hecho, y el reintento completa el borrado.
+- Después, `subir` o `confirmar` de la vieja responden `foto_descartada`.
+- **Una foto ya vinculada no se reemplaza**: responde `estado: "vinculada"` y no toca nada (tampoco declara la nueva).
+- **Solo el dueño del reporte**: el reporte se busca por el usuario del token y `reporte_local_id`; una foto declarada en el reporte de otro responde `sin_acceso` (403).
+
+| Error | Cuándo |
+|---|---|
+| `valor_fuera_de_rango` (422) | Falta un campo, no tiene el formato o `foto_id_nueva` es igual a `foto_id` |
+| `foto_descartada` (409) | La vieja ya se había descartado con constancia |
+| `dato_repetido` (409) | Alguna de las dos es de otro reporte, o la vieja ya se había reemplazado por otra |
+| `sin_acceso` (403) | La foto es del reporte de otro usuario |
 
 ## Reglas del servidor
 
@@ -41,6 +61,7 @@ Cuerpo: `{codigo, mensaje, reintentable, detalle?, retry_after?}`. El teléfono 
 | `codigo` | HTTP | Clase | Cuándo |
 |---|---|---|---|
 | `sin_sesion` | 401 | Sin sesión | Token ausente, inválido o vencido |
+| `sin_acceso` | 403 | Inválido | Al reemplazar, la foto es del reporte de otro usuario |
 | `valor_fuera_de_rango` | 422 | Inválido | Un campo no cumple el formato (`detalle` nombra cuál) |
 | `tipo_no_permitido` | 415 | Inválido | El tipo no está en la lista |
 | `limite` | 429 + `Retry-After` | Frenar | Demasiadas firmas del mismo usuario |
@@ -55,7 +76,7 @@ Cuerpo: `{codigo, mensaje, reintentable, detalle?, retry_after?}`. El teléfono 
 
 ## Registro de subidas: `pileteria.fotos_subidas`
 
-Una fila por `(piletero_id, foto_id)`: `reporte_local_id`, `clave`, `url`, `tipo`, `bytes_declarados` y `estado` (`firmada`, `subida`, `vinculada`, `descartada`, `huerfana`, `borrada`) con sus marcas de tiempo. **Solo la escriben las funciones `pileteria.fotos_*`** (`SECURITY DEFINER`, ejecutables solo por `service_role`, o sea la Edge Function); el piletero solo lee sus filas (RLS). Es independiente de `reporte_imagenes.estado_archivo` (ciclo de archivo, #23): el estado de cada foto en el reporte vive en `reporte_imagenes.estado_foto` (`pendiente`, `vinculada`, `descartada`).
+Una fila por `(piletero_id, foto_id)`: `reporte_local_id`, `clave`, `url`, `tipo`, `bytes_declarados` y `estado` (`firmada`, `subida`, `vinculada`, `descartada`, `huerfana`, `borrada`) con sus marcas de tiempo. Una foto reemplazada queda `descartada` con `reemplazada_por` (el id de la nueva) y, a diferencia de una descartada, sin constancia en el reporte. **Solo la escriben las funciones `pileteria.fotos_*`** (`SECURITY DEFINER`, ejecutables solo por `service_role`, o sea la Edge Function); el piletero solo lee sus filas (RLS). Es independiente de `reporte_imagenes.estado_archivo` (ciclo de archivo, #23): el estado de cada foto en el reporte vive en `reporte_imagenes.estado_foto` (`pendiente`, `vinculada`, `descartada`).
 
 | Función | Qué hace |
 |---|---|
@@ -64,8 +85,10 @@ Una fila por `(piletero_id, foto_id)`: `reporte_local_id`, `clave`, `url`, `tipo
 | `fotos_confirmar` | La pasa a `subida` y, si su reporte ya la declaró, a `vinculada` |
 | `fotos_descartar` | La pasa a `descartada` (y su fila en el reporte); no toca una foto ya vinculada |
 | `fotos_marcar_faltante` | Su objeto ya no está: vuelve a `firmada` (y su fila en el reporte, a `pendiente`) |
+| `fotos_reemplazar` | Pone una foto en el lugar de otra del mismo reporte (ver «Reemplazar una foto») |
+| `aplicar_reemplazo_foto` | Interna: cambia la fila del reporte según el reemplazo anotado |
 | `fotos_subidas_huerfanas(plazo)` | Lista lo subido y sin vincular pasado el plazo (3 días por defecto), nunca si ya existe un reporte con su clave. Es lo que usa la limpieza de #26; solo lista |
-| `vincular_foto_declarada` (disparador) | Al insertarse una foto `pendiente` en `reporte_imagenes`: si ya está subida la vincula; si el piletero la descartó antes, la da por descartada |
+| `vincular_foto_declarada` (disparador) | Al insertarse una foto `pendiente` en `reporte_imagenes`: si ya está subida la vincula; si el piletero la descartó antes, la da por descartada; si ya se reemplazó, pone la nueva en su lugar |
 
 **Llegue primero la que llegue**: el reporte (`submit_reporte_v2`) declara los ids de sus fotos y no las espera. Si la foto ya estaba subida, el disparador la vincula en el acto; si se sube después, `confirmar` la vincula. Un candado por piletero hace que los dos caminos, si corren a la vez, no se pierdan.
 
@@ -86,5 +109,6 @@ Valores solo en los secrets de cada proyecto; nunca en el repo.
 ## Pruebas
 
 - **Deno** (`supabase/functions/sign-upload/**/*_test.ts`, almacenamiento y registro falsos): misma clave ante pedidos repetidos (T-03), `confirmar` con otro tamaño, exceso de firmas con `Retry-After`, `descartar`, `faltante`, `ya_subida`, tipos y validaciones, errores con código y estado, y que una firma SigV4 reproduce el ejemplo oficial de AWS. Un pedido de la v1 o v2 sigue por su camino (`esPedidoV3` y los tests del caso de uso de siempre).
-- **pgTAP** `supabase/tests/9a_fotos_subidas.sql`: firma idempotente, límite por hora, confirmar, vínculo en cualquier orden, descartar, `faltante`, huérfanas con plazo, RLS y permisos. `10_permisos.sql` suma la tabla y las 7 funciones a la matriz.
+- **pgTAP** `supabase/tests/9n_reemplazar_foto.sql`: reemplazo en cualquier orden respecto de la subida y del reporte, repetido, encadenado, foto vinculada o descartada, dueño y huérfanas.
+- **pgTAP** `supabase/tests/9a_fotos_subidas.sql`: firma idempotente, límite por hora, confirmar, vínculo en cualquier orden, descartar, `faltante`, huérfanas con plazo, RLS y permisos. `10_permisos.sql` suma la tabla y las funciones a la matriz.
 - **Dos pruebas manuales en el bucket real** (una sola vez, con credenciales que no están en el repo): `scripts/r2-prueba-manual.ts` (instrucciones en su encabezado). Responde si R2 respeta el tamaño firmado y si «solo si no existe» funciona con una dirección prefirmada. Cualquiera sea el resultado el diseño no se cae: `confirmar` verifica el tamaño y la clave es determinística. Si una condición no se respeta, se apaga su variable de la tabla de arriba.

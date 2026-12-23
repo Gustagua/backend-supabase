@@ -40,7 +40,7 @@
 --       (GRANT UPDATE por columna; activo, email y metadata solo el admin, con update_worker_profile).
 --   H4  audit.reporte_log: cerrado a propósito (sin GRANT SELECT) hasta que una pantalla lo necesite.
 BEGIN;
-SELECT plan(102);
+SELECT plan(104);
 
 -- ───────────────────────────── Fixtures (como postgres) ─────────────────────────────
 INSERT INTO auth.users (id) VALUES
@@ -412,6 +412,8 @@ INSERT INTO matriz_funcs VALUES
  ('notifications.trg_sync_tarea_piscina_insert()', 'I', '111'),
  ('notifications.unregister_push_token(uuid,text)', 'D', '001'),
  ('pileteria.add_product_to_report(bigint,bigint,numeric,text,text,timestamptz,text)', 'D', '011'),
+ ('pileteria.aplicar_preset(bigint,bigint)', 'D', '011'),
+ ('pileteria.aplicar_reemplazo_foto(uuid,bigint,uuid)', 'D', '001'),
  ('pileteria.calcular_estado_medicion(integer,numeric)', 'I', '111'),
  ('pileteria.can_add_product_to_report(bigint)', 'D', '011'),
  ('pileteria.fotos_confirmar(uuid,uuid)', 'D', '001'),
@@ -421,6 +423,7 @@ INSERT INTO matriz_funcs VALUES
  ('pileteria.fotos_firmar(uuid,uuid,text,text,text,text,bigint,integer,interval)', 'D', '001'),
  ('pileteria.fotos_marcar_faltante(uuid,uuid)', 'D', '001'),
  ('pileteria.fotos_obtener(uuid,uuid)', 'D', '001'),
+ ('pileteria.fotos_reemplazar(uuid,uuid,uuid,text)', 'D', '001'),
  ('pileteria.fotos_subidas_huerfanas(interval)', 'D', '001'),
  ('pileteria.get_catalog_changes(text,integer)', 'I', '011'),
  ('pileteria.get_cuenta_ingresos_stats(uuid,timestamptz,timestamptz)', 'D', '011'),
@@ -616,7 +619,13 @@ INSERT INTO llamadas VALUES
   'err:42501|ok|err:PT422|err:42501|err:42501|ok'),
  (51, 'submit_reporte_v2 en la piscina 9001 (cuenta A): piletero o supervisor con la cuenta, o admin',   -- H2 (decidido)
   $q$SELECT 'ok' FROM (SELECT pileteria.submit_reporte_v2(9001, 'fx-llamada-v2', 'bueno')) s$q$,
-  'err:42501|ok|err:PT422|ok|err:42501|ok');
+  'err:42501|ok|err:PT422|ok|err:42501|ok'),
+ (52, 'aplicar_preset en la piscina 9005 (cuenta A): admin y supervisor de la cuenta',   -- #100 (22/12/2026)
+  $q$SELECT 'ok' FROM (SELECT pileteria.aplicar_preset(99001, 9005)) s$q$,
+  'err:42501|err:42501|err:42501|ok|err:42501|ok'),
+ (53, 'aplicar_preset en la piscina 9006 (cuenta B): el supervisor de A no',
+  $q$SELECT 'ok' FROM (SELECT pileteria.aplicar_preset(99001, 9006)) s$q$,
+  'err:42501|err:42501|err:42501|err:42501|err:42501|ok');
 
 CREATE TEMP TABLE obs_l (id int, rol text, res text);
 GRANT SELECT ON llamadas TO anon, authenticated;

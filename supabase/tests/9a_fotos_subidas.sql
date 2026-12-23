@@ -58,7 +58,7 @@ SELECT is((SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid = p.
            WHERE n.nspname = 'pileteria' AND p.proname LIKE 'fotos\_%' AND a.grantee = 0), 0, 'PUBLIC tampoco');
 SELECT is((SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
            WHERE n.nspname = 'pileteria' AND p.proname LIKE 'fotos\_%' AND has_function_privilege('service_role', p.oid, 'EXECUTE')),
-  6, 'la service_role sí (las 6 funciones fotos_*)');
+  7, 'la service_role sí (las 7 funciones fotos_*)');
 
 -- ---- fotos_firmar: idempotente (T-03), con la misma clave
 SELECT is(pg_temp.firmar('a0000000-0000-4000-8000-000000000001', 'rep-9a-1', 5000)->>'resultado', 'firmada', 'primera firma: firmada');
