@@ -1,6 +1,6 @@
 # Despliegue del backend: staging y producción
 
-Cómo llega un cambio de este repo a Supabase. Lo decidido está en `docs-organizacion` (privado): `ADR-004` (el backend se despliega con la **integración Git de Supabase**, sin workflow con la CLI ni token de Supabase en Forgejo) y `ADR-010` (ambientes y camino de un cambio). Este documento es el runbook; si cambia una decisión, cambia primero el ADR.
+Cómo llega un cambio de este repo a Supabase. Lo decidido está en `docs-organizacion` (privado): `ADR-004` (el backend se despliega con la **integración Git de Supabase**, sin workflow con la CLI ni token de Supabase en Forgejo), `ADR-010` (ambientes y camino de un cambio) y `ADR-012` (cuándo se envía a GitHub), con la aclaración que hizo Cristian el 22/12/2026 (el ADR nuevo se escribe en docs-organizacion#25). Este documento es el runbook; si cambia una decisión, cambia primero el ADR.
 
 > **Nunca un secreto acá, en un issue, en un PR ni en un log.** Este repo es público. De las claves y las URLs de conexión se dice dónde están, no su valor.
 
@@ -16,9 +16,9 @@ Cómo llega un cambio de este repo a Supabase. Lo decidido está en `docs-organi
 
 1. **PR a `develop`** en Forgejo, con revisión. El CI (`ci / check (pull_request)`) corre el check completo y, además, la guarda de [migraciones destructivas](#migraciones-destructivas).
 2. **Promoción a staging**: un commit de `develop` pasa a `staging` con `scripts/promover.sh` (abajo). Queda el tag `promover/staging@<aaaammdd-hhmm>`.
-3. **La rama `staging` llega a GitHub en el momento** (lo arma infra, ADR-004 punto 4) y la integración Git de Supabase aplica las migraciones al proyecto de staging.
+3. **La rama `staging` va a GitHub al promoverla** (el envío lo arma infra) y la integración Git de Supabase aplica las migraciones al proyecto de staging.
 4. **Se verifica en staging** (abajo, «Qué verificar después de un deploy»).
-5. **Promoción a producción**: un commit que ya está en `staging` pasa a `production`, solo por Cristian. Queda el tag `promover/production@<aaaammdd-hhmm>`. Mismo camino: llega a GitHub y la integración despliega al proyecto de producción. Si Cristian no está, el deploy espera.
+5. **Promoción a producción**: un commit que ya está en `staging` pasa a `production`, solo por Cristian. Queda el tag `promover/production@<aaaammdd-hhmm>`. Si Cristian no está, el deploy espera. **La rama `production` no se envía a GitHub hasta la primera salida a producción**; después de esa primera salida vuelve el envío en el momento (ADR-004), y la integración despliega al proyecto de producción.
 
 Los tags `promover/*` son el **registro de versión desplegada** (qué commit está en cada ambiente y cuándo): `git tag -l 'promover/*' --sort=-creatordate`. Reemplazan al `backend@<fecha>` que proponía la auditoría: el nombre lo fijó ADR-010. Los agentes no crean estos tags ni promueven: lo hace Cristian (o infra a su pedido).
 
@@ -49,7 +49,7 @@ La conecta Cristian desde el panel de Supabase; los agentes no tienen token ni a
    - los orígenes de las webs que llaman a las Edge Functions desde el navegador, en el secret `CORS_ALLOWED_ORIGINS` (orígenes completos separados por coma; sin él ninguna web recibe `Access-Control-Allow-Origin`): ver «Validación de entradas y CORS» en [edge-functions.md](./edge-functions.md).
    - los secretos de Sentry de las Edge Functions (`SENTRY_DSN`, `SENTRY_ENVIRONMENT` con el nombre del ambiente y `SENTRY_RELEASE`): ver [observabilidad.md](./observabilidad.md). Sin `SENTRY_DSN` las funciones andan igual, pero sin reporte de errores.
 
-Quedan por **infra**, con el OK de Cristian (ADR-004, «Pasos para infra»): el envío inmediato de `staging` y `production` a GitHub, y sacar la aprobación obligatoria de esas dos ramas en Forgejo; tags `promover/production@*` protegidos para que solo los cree Cristian (ADR-010). Hasta que Cristian conecte la integración, el backend **no se despliega solo**: nada de este repo depende de ese paso para mergear.
+Quedan por **infra**, con el OK de Cristian (ADR-004, «Pasos para infra»): el envío de `staging` a GitHub al promoverla (el de `production`, recién con la primera salida a producción), y sacar la aprobación obligatoria de esas dos ramas en Forgejo; tags `promover/production@*` protegidos para que solo los cree Cristian (ADR-010). Hasta que Cristian conecte la integración, el backend **no se despliega solo**: nada de este repo depende de ese paso para mergear.
 
 ## Qué verificar después de un deploy
 
